@@ -5,6 +5,70 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## 0.0.251: OpenCode 2.4.3; the routes behind /btw, /undo and /redo; `always` is project-wide (2026-12-01)
+
+**Dated 2026-12-01.** Linux, Node 22.23.5, the scripted model, isolated HOME and XDG folders.
+`@opencode/cli` 2.4.3 (npm `latest`, published 2026-11-29) and 2.3.0 (Jan's version, from his
+Diagnose report of 2026-12-01); `opencode-ai` 1.19.5 for the data-folder probe.
+
+**2.4.3 through every probe, the bridge's `out/` at 0.0.250:** `probe-opencode2.js` `ALL 30 ROWS
+AS EXPECTED`; `probe-readonly.js` `ALL 9 ROWS AS EXPECTED` (ACP); `probe-mcp.js` `ALL 19 ROWS AS
+EXPECTED`; `probe-data-folder.js` (2.4.3, then 1.19.5) `ALL 11 ROWS AS EXPECTED`. No change
+needed: 2.4.3 is a pinned nightly cell from this release.
+
+**The routes, read from the 2.4.3 binary** (its route table: identifier, summary, description)
+and then measured with `scripts/probe-revert-btw.js` (raw HTTP, Basic auth, `/api/event`):
+`ALL 25 ROWS AS EXPECTED` on 2.4.3 and on 2.3.0.
+
+| Route | Measured |
+| --- | --- |
+| `POST /api/session/:id/generate {prompt}` ("Generate transient text from the current session context without mutating session history. Its tokens and cost count toward the session's totals.") | `{data: {text, tokens, cost}}`; messages 8 before, 8 after; a prompt asking for a write: text `""`, the file absent (no tools); answers while the session runs (200) |
+| `POST …/revert/stage {messageID, files: true}` ("Stage or move a reversible session boundary and optionally apply its file changes.") | 200, `{data: {messageID, snapshot, files: [{file, patch, additions, deletions, status}]}}`; the turn's file gone; messages still listed (8 → 8); `GET …/:id` carries `revert`; a stage at the older of two turns takes both files, then at the newer one puts the older file back |
+| `DELETE …/revert` | 204; the file back; `revert` null |
+| `POST …/revert/commit` | 204; the file stays gone; a clear after it changes nothing |
+| a prompt after a stage | `session.revert.staged`, `session.revert.committed`, then `session.inbox.enqueued`: committed before the run; the reverted message gone from the list |
+| any of these while the session runs | 409 `{"_tag":"SessionBusyError"}`; also once 0–1 polls of 100 ms after the run's last event (`session.execution.succeeded`) |
+
+**The raw 2.x stream has no `session.idle`**: a run ends with `session.execution.succeeded`
+(`failed`, `interrupted`), which `v2Translator` turns into `session.idle`. The probe's first
+draft waited for `session.idle` and timed out on every turn.
+
+**Permissions.** With `permission: {external_directory: "ask"}` in the project (stock 2.4.3 asked
+nothing for a write outside the folder):
+- a reply `{decision: "always"}` (the decision schema is `once | always | reject`) saved
+  `{action: "external_directory", resource: "<dir>/*"}` in `GET /api/permission/saved` for the
+  project (0 → 1), and a NEW session's write there asked nothing. Project-wide, persistent.
+- `PATCH /api/session/:id {permissions: [allow rule]}`: that session's write asked nothing; a
+  new session asked; nothing saved (still 1). **A second PATCH replaced the first** (1 rule →
+  1 rule): 2.x replaces a session's rules where 1.19.0 appended (AGENTS §7).
+- `GET /api/info` names `paths.tmp`: `/tmp/opencode` on Linux. Jan's 2.3.0 log (Windows)
+  asked `external_directory (C:/Users/…/AppData/Local/Temp/opencode/*)` about 20 times in one
+  `/dev` turn, each answered "once" by the bridge. Not measured: the Windows value of
+  `paths.tmp` and which slash form the rule must use; `scratchRules` sends both.
+
+**`/btw` in the TUI is not a server route of its own.** The binary's `askSideQuestion` /
+`side_question` belong to its embedded Claude SDK client, not the TUI; `…/generate` is the
+documented way to ask from a session's context.
+
+**The suite (1453 checks).** New groups `TF`, `BW`, `UR`, `RL`, `PE`, and `LD` changed (the
+Review chip after `/dev` runs in `/dev`). The 2.x fake learnt `/generate`, the staged revert
+(409 while a turn plays; a prompt commits), user messages newest first, `paths.tmp` from
+`FAKE_OC2_TMP`, a scripted `{retry}` event and `onlyModel`, and now replaces on PATCH.
+Mutants, each red: tok/s over total time (`TF` 2) · `/btw` sending its own `/btw` (`BW` 1) · no
+session guard (`BW` 2) · undo always at the newest message (`UR` 3) · no busy check (`UR` 1) ·
+redo clears at once (`UR` 2) · hand off at the first retry (`RL` 1) · never hand off (`RL` 2) ·
+no chip after Stop (`RL` 1) · scratch rule for any temp folder (`PE` 1) · scratch rule in
+read-only turns (`PE` 1) · Review chip back to plan (`LD` 1). One mutant stayed green and its
+half of a check was dropped: a footer on a stopped turn cannot be seen (the host drops all
+after Stop).
+
+**Found on the way.** The rate-limit fixture first rate-limited the fallback model too: an
+attempt that produced nothing hands the task over again (as a stall does), and the task still
+carried `[[script:…]]`, so the second model held until the 30 s cap. A script's `onlyModel`
+plays it for one model only.
+
+---
+
 ## 0.0.248: an OTLP endpoint the bridge cannot post to failed the finished run (2026-11-26)
 
 **Dated 2026-11-26.** Linux, Node 22.23.5, the suite's 2.x fake, through `out/`.

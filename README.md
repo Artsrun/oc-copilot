@@ -136,6 +136,9 @@ says `CANNOT USE these API proposals` — the inline entry left out, not a failu
 | `/sessions` | This folder's sessions: continue, fork, close or delete one |
 | `/stop` | Stop a run still going on the server (closing the chat does not) |
 | `/compact` | Summarise this chat's session now (one model pass), as autocompact does |
+| `/btw <question>` | A side question answered from this chat's session; nothing is added to it (OpenCode 2) |
+| `/undo` | Take your last message out of the session, its file changes too; again for the one before (OpenCode 2) |
+| `/redo` | Put back what `/undo` took out, one message at a time (OpenCode 2) |
 | `/new` | Fresh OpenCode session, with a button for a fresh chat |
 | `/model` | The model chain, with a button to change it |
 | `/ping` | Connectivity check — no model call, no cost |
@@ -628,6 +631,7 @@ All under `opencodeCopilotBridge.`.
 | `commandAliases` | `{}` | Your own `/` aliases on top of the built-in ones, e.g. `{ "zg": "parallel" }`. |
 | `statusBar` | `true` | Status bar item with the session and turn count. |
 | `showThoughtProcess` | `true` | Stream OpenCode's reasoning (`--thinking`) on the progress line. |
+| `turnFooter` | `true` | One line under each finished answer: time · tokens per second (the model's own time, tools left out) · TTFT (time to first token) · context used (and its share of the model's window) · cost. |
 | `clarifyVaguePrompts` | `true` | Ask before spending a run on a bare one-word first message. |
 | `autoCompact` | `true` | Summarize the session every `autoCompactEveryTurns` turns (once its context is 20k or more), or once its context passes 60k tokens or 70% of the model's window. Off: a **Compact** chip offers it at that size. |
 | `autoCompactEveryTurns` | `8` | Turns between compactions. 0 = OpenCode's own only: the bridge summarizes nothing, and offers the **Compact** chip instead. |
@@ -643,6 +647,31 @@ All under `opencodeCopilotBridge.`.
 ## Changelog
 
 The last five releases; the full history is `CHANGELOG.md` in the repository.
+
+### 0.0.251
+
+- **`/btw <question>`**: a side question answered from this chat's OpenCode session,
+  with nothing added to it (OpenCode 2's `…/generate`: no tools, and it answers while a
+  run is going). The answer says it was not added, with its time and cost. Check `BW`.
+- **`/undo` and `/redo`**: `/undo` takes your last message out of the session, with its
+  file changes, and names the files; again, the one before. `/redo` puts them back one
+  message at a time, and a Redo chip follows `/undo`. Your next message makes it final.
+  OpenCode 2's staged revert; a running session is told to `/stop` first. Check `UR`.
+- **A footer under each finished answer**, as OpenCode's terminal shows it: time ·
+  tokens per second (the model's own time, tools left out) · TTFT (time to first token)
+  · context and its share of the window · cost. `turnFooter` turns it off. Check `TF`.
+- **A rate limit hands off.** With another model in the chain (`fallbackModels`), a
+  rate-limited attempt is given up at its second retry and the next model continues;
+  waiting it out took 100 s in one logged turn. With none, the live line names the
+  model to switch to, and after Stop a **Continue on …** chip, naming that model, leads. Check `RL`.
+- **Fewer permission round trips in `/dev`**: a `/dev` session may read OpenCode 2's own
+  scratch folder (`…/opencode`, where a long tool output is kept) without an ask per
+  file. A rule on that session only: an `always` reply saved a project-wide permission
+  on 2.4.3. Read-only turns are unchanged. Check `PE`.
+- **The Review chip after `/dev` runs in `/dev`**, and fixes what it finds. Check `LD`.
+- OpenCode **2.4.3** passes every probe (`probe-opencode2.js` 30/30, `probe-readonly.js`
+  9/9, `probe-mcp.js` 19/19, `probe-data-folder.js` 11/11) and is a pinned nightly cell.
+  New `scripts/probe-revert-btw.js` (REFS 0.0.251).
 
 ### 0.0.250
 
@@ -672,10 +701,4 @@ The last five releases; the full history is `CHANGELOG.md` in the repository.
   join it; the trace id is logged beside the session id and kept in the turn's metadata.
   With `otlpEndpoint` set, the bridge also exports the run's span (agent, session,
   model, outcome; never prompt text). Checks `TP`, `MP`.
-
-### 0.0.246
-
-- **Fixed: cancelling an MCP job during server startup or plan-agent lookup now
-  finishes the job promptly.** Shared startup remains available to other calls.
-  Check `MP`.
 

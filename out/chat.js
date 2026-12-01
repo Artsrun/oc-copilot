@@ -49,6 +49,7 @@ async function handleChat(request, context, rawResponse, token, turn = {}) {
     (0, chat_boot_1.noteNextMessage)(state.id, state.turns, declared, request.prompt, Boolean(control));
     const answered = await (0, chat_commands_1.handleControlCommand)({
         control,
+        prompt,
         token,
         context,
         cwd,

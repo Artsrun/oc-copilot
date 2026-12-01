@@ -31,7 +31,9 @@
         "COMPACT":     { "kao": "(っ˘ω˘ς)", "label": "Compact", "prompt": "", "command": "compact" },
         "MODEL":       { "kao": "(・・;)ゞ", "label": "Pick model", "prompt": "", "command": "model" },
         "SKIP_STUCK":  { "kao": "┐(￣ヘ￣)┌", "label": "Skip it", "prompt": "SKIP_STUCK", "command": "@kind" },
-        "CUT_OFF":     { "kao": "(•̀ω•́)ゞ", "label": "Finish it", "prompt": "CUT_OFF", "command": "@kind" }
+        "CUT_OFF":     { "kao": "(•̀ω•́)ゞ", "label": "Finish it", "prompt": "CUT_OFF", "command": "@kind" },
+        "REDO":        { "kao": "(＾▽＾)ゞ", "label": "Redo", "prompt": "", "command": "redo" },
+        "SWITCH_MODEL": { "kao": "(｀・ω・)ゞ", "label": "Continue on", "prompt": "", "command": "@kind" }
     },
     "cases": {
         "silent":     [],
@@ -47,7 +49,8 @@
         "failedEarly": ["RETRY", "NEW"],
         "failedStuck": ["SKIP_STUCK", "CONTINUE"],
         "cancelled":  ["CONTINUE"],
-        "cancelledEarly": ["RETRY"]
+        "cancelledEarly": ["RETRY"],
+        "undone":     ["REDO"]
     },
     "natural": {
         "maxLabel": 56,
@@ -62,8 +65,8 @@
         "fixGroup":  { "kao": "(ﾉ◕ヮ◕)ﾉ",    "label": "Fix {severity} ({n})", "prompt": "Fix only the {n} {severity} findings you listed. Then stop and report what changed. {tail}" },
         "recommend": { "kao": "(b ᵔ▽ᵔ)b",   "label": "Your call",        "prompt": "Go with your recommendation and proceed. {tail}" },
         "apply":     { "kao": "(ﾉ◕ヮ◕)ﾉ",    "label": "Ship it",          "prompt": "Apply what you just proposed. Report what changed. {tail}" },
-        "review1":   { "kao": "(¬‿¬)",      "label": "Review {file}",    "prompt": "Review the change you just made to {file} for bugs and regressions. {tail}" },
-        "reviewN":   { "kao": "(¬‿¬)",      "label": "Review {n} files", "prompt": "Review the changes you just made for bugs and regressions. {tail}" },
+        "review1":   { "kao": "(¬‿¬)",      "label": "Review {file}",    "prompt": "Review the change you just made to {file} for bugs and regressions, and fix what you find. {tail}" },
+        "reviewN":   { "kao": "(¬‿¬)",      "label": "Review {n} files", "prompt": "Review the changes you just made for bugs and regressions, and fix what you find. {tail}" },
         "tests":     { "kao": "(⌐■‿■)",     "label": "Test it",          "prompt": "Run the tests relevant to what you changed and fix any failures." },
         "fixTests":  { "kao": "(ง'̀-'́)ง",   "label": "Fix failing tests", "prompt": "Fix the failing tests you reported, then run them again. Report what changed. {tail}" },
         "deeper":    { "kao": "(⊙.⊙)",     "label": "Dig deeper · {effort}", "prompt": "Look at this again more carefully and settle what you were unsure about. Verify each claim against the code. {tail}" },

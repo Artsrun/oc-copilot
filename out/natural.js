@@ -385,7 +385,7 @@ const cueChipsIn = (input, answer, text, turnKind, offersAll, splits) => {
     }
     if (turnKind === "dev" && edited.length) {
         const file = edited.length === 1 ? edited[0].split(/[\\/]/).pop() ?? edited[0] : "";
-        out.push(cueChip("review1", "plan", file ? (0, followups_1.naturalText)("review1", { file }) : (0, followups_1.naturalText)("reviewN", { n: String(edited.length) })));
+        out.push(cueChip("review1", "dev", file ? (0, followups_1.naturalText)("review1", { file }) : (0, followups_1.naturalText)("reviewN", { n: String(edited.length) })));
         const ranTests = input.steps.some((s) => /\btest/i.test(s.detail ?? "") && /bash|shell|run/i.test(s.tool));
         if (TESTS_FAILED.test(tailText) && !NO_FAILURES.test(tailText)) {
             out.push(cueChip("fixTests", "dev", (0, followups_1.naturalText)("fixTests")));

@@ -3,7 +3,7 @@
 // in `core` — nothing reaches into VS Code state, so this whole module lives
 // above `metrics` and `core` and below the chat runner.
 
-import { normLine, stamp } from "./core";
+import { normLine, secs, stamp } from "./core";
 import { RunMetrics } from "./metrics";
 import { CONTEXT_END, CONTEXT_EXCERPTS, CONTEXT_FILES, CONTEXT_HOLD_BYTES, CONTEXT_INLINE, CONTEXT_PROBLEMS, CONTEXT_RULE, CONTEXT_SELECTION } from "./context-markers";
 
@@ -305,6 +305,35 @@ export function composeVisibleAnswer(prompt: string, raw: string, metrics: RunMe
     }
     return "";
 }
+
+// One quiet line under a finished answer (0.0.251), the TUI's per-message line:
+// time · tok/s · time to first token · context · cost. tok/s is output (reasoning
+// included) over the model's own time: after the first token, less the tools' time,
+// or a turn that waited on a build reads as a slow model. Left out when that time is
+// too short to mean anything (or the tools overlapped it away). The same figures as
+// the log's `metrics` line.
+export function turnFooter(metrics: RunMetrics, contextLimit?: number): string {
+    const parts = [secs(metrics.totalMs)];
+    const out = metrics.tokens.output + metrics.tokens.reasoning;
+    const tools = metrics.steps.reduce((n, s) => n + (s.durationMs ?? 0), 0);
+    const modelMs = metrics.firstByteMs === undefined ? 0 : metrics.totalMs - metrics.firstByteMs - tools;
+    if (out > 0 && modelMs >= MIN_RATE_MS) {
+        parts.push(`${(out / (modelMs / 1000)).toFixed(1)} tok/s`);
+    }
+    if (metrics.firstByteMs !== undefined) {
+        parts.push(`TTFT ${secs(metrics.firstByteMs)}`);
+    }
+    const ctx = metrics.context ?? 0;
+    if (ctx > 0) {
+        parts.push(`ctx ${ctx >= 1000 ? `${(ctx / 1000).toFixed(1)}k` : ctx}` + (contextLimit && contextLimit > 0 ? ` (${Math.max(1, Math.round((100 * ctx) / contextLimit))}%)` : ""));
+    }
+    if (metrics.cost > 0) {
+        // `\$`: a lone dollar sign, never the start of KaTeX math in chat.
+        parts.push(`\\$${metrics.cost.toFixed(metrics.cost < 0.1 ? 4 : 2)}`);
+    }
+    return parts.join(" · ");
+}
+const MIN_RATE_MS = 200;
 
 // One-liner metrics summary for the "OpenCode" output channel.
 export function metricsLogLine(metrics: RunMetrics): string {

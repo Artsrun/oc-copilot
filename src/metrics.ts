@@ -85,7 +85,14 @@ export interface RunMetrics {
     backgroundTasks?: Array<{ agent: string; description: string; sessionId?: string }>;
     /** The last step's finish reason (`stop`, `tool-calls`, `length` …): `length` means the answer was cut at the output limit. */
     finishReason?: string;
+    /** Rate-limit retries the provider reported in this run (one per attempt number). */
+    rateLimits?: number;
+    /** The run was given up after `rateLimitHandoffAt` of them, for the next model in the chain. */
+    rateLimited?: boolean;
 }
+
+/** A provider backoff that is a rate limit (2.4.x: "…is temporarily rate-limited upstream"). */
+export const RATE_LIMITED = /rate[ _-]?limit|too many requests|\b429\b/i;
 
 /** A provider backoff OpenCode reported (`session.status` → `{ type: "retry" }`, 1.18.32 processor.ts). */
 export interface ProviderRetry {
@@ -134,6 +141,9 @@ export interface RunOptions {
     onReasoning?: (text: string) => void;
     /** The provider is being retried (rate limit, overload): the run is waiting, not hung. */
     onRetry?: (retry: ProviderRetry) => void;
+    /** Give the run up at this many rate-limit retries (server path): set only when
+     * another model is left in the chain to hand off to. */
+    rateLimitHandoffAt?: number;
     /** A subagent's tool call, running or done. */
     onSubagent?: (sub: SubagentStep) => void;
     // core's `Cancel`, spelled out: metrics stays a leaf (LY).

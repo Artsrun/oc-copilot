@@ -125,8 +125,10 @@ async function prepareRun(t, live) {
     }
     return { sessionId, guardBase, agent };
 }
+const RATE_LIMIT_HANDOFF_AT = 2;
+const shortModel = (id) => id.split("/").pop() || id;
 async function runAttempts(t, live, ready) {
-    const { response, token, settings, cwd, isBuild, task, taskForModel, executable, pure, useServer, timeoutMs, idleTimeoutMs, chain, variantFor } = t;
+    const { response, token, settings, cwd, isBuild, task, taskForModel, executable, pure, useServer, timeoutMs, idleTimeoutMs, chain, variantFor, state } = t;
     const { beat, linker, attachUrl, opening } = live;
     const { guardBase } = ready;
     let { sessionId, agent } = ready;
@@ -182,8 +184,9 @@ async function runAttempts(t, live, ready) {
         if (handingOff) {
             (0, context_1.emitAnswerParts)(response, linker.flush());
             const label = attemptModel ?? "OpenCode default";
-            beat.phase(`Timed out — handing off to ${label}`);
-            core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] handoff → ${label}` + (sessionId ? ` (session ${sessionId})` : ""));
+            const rateLimited = Boolean(metrics?.rateLimited);
+            beat.phase(`${rateLimited ? "Rate-limited" : "Timed out"} — handing off to ${label}`);
+            core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] handoff → ${label}` + (rateLimited ? " (rate limit)" : "") + (sessionId ? ` (session ${sessionId})` : ""));
         }
         answer = "";
         streamed = false;
@@ -235,10 +238,13 @@ async function runAttempts(t, live, ready) {
             },
             onRetry: (r) => {
                 retrying = true;
+                const way = !runOpts.rateLimitHandoffAt && metrics_1.RATE_LIMITED.test(r.message) ? (0, models_1.modelAfterRateLimit)(attemptModel ?? state.lastModel) : undefined;
                 beat.phase(`${(0, followups_1.mark)("quiet")} Provider retry ${r.attempt || ""}`.trimEnd() +
                     (r.message ? ` · ${r.message}` : "") +
-                    (r.nextMs ? ` · next in ${Math.ceil(r.nextMs / 1000)}s` : ""));
-            }
+                    (r.nextMs ? ` · next in ${Math.ceil(r.nextMs / 1000)}s` : "") +
+                    (way ? ` · Stop, then Continue on ${shortModel(way)}` : ""));
+            },
+            rateLimitHandoffAt: attempt < chain.length - 1 ? RATE_LIMIT_HANDOFF_AT : undefined
         };
         try {
             metrics = await (serverTransport ? runs_1.runOpenCodeServer : runs_1.runOpenCode)(runOpts);
@@ -247,7 +253,7 @@ async function runAttempts(t, live, ready) {
             if ((0, server_session_1.isTurnPermissionError)(error)) {
                 throw error;
             }
-            else if ((0, runs_1.isMissingSessionError)(error) && runOpts.sessionId && !token.isCancellationRequested) {
+            else if (!(0, net_1.promptSentTo)(error) && (0, runs_1.isMissingSessionError)(error) && runOpts.sessionId && !token.isCancellationRequested) {
                 metrics = await (0, runs_1.restartAfterMissingSession)(runOpts, serverTransport, beat, response, cwd);
                 sessionRestarted = true;
                 rerun(true);
@@ -356,6 +362,10 @@ async function finishTurn(t, live, outcome) {
     if (legacyNote) {
         response.markdown(`\n\n> ${(0, followups_1.mark)("warn")} ${legacyNote}`);
     }
+    if (metrics && !metrics.error && !metrics.cancelled && !metrics.timedOut && settings.get("turnFooter", true)) {
+        const footerModel = metrics.model ?? chain[lastAttempt] ?? state.lastModel;
+        response.markdown(`\n\n*${(0, format_1.turnFooter)(metrics, footerModel ? (0, core_1.own)((0, models_1.cachedModelInfo)(), footerModel)?.context : undefined)}*`);
+    }
     if (metrics) {
         (0, context_1.emitReferences)(response, (0, context_1.stepUris)(cwd, metrics.steps));
     }
@@ -410,6 +420,11 @@ async function finishTurn(t, live, outcome) {
             ? `${Math.round((100 * contextTokens) / contextLimit)}%`
             : `${Math.round(contextTokens / 1000)}k`
         : undefined;
+    const limitedModel = chain[lastAttempt] ?? metrics?.model ?? state.lastModel;
+    const switchModel = metrics?.rateLimits && (metrics.cancelled || metrics.error || metrics.timedOut) ? (0, models_1.modelAfterRateLimit)(limitedModel) : undefined;
+    if (switchModel) {
+        core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] rate-limited on ${limitedModel ?? "the default model"} (${metrics?.rateLimits} retries): offering ${switchModel}`);
+    }
     const failedTask = metrics?.failedTasks?.[0];
     const backgroundTask = metrics?.backgroundTasks?.[0];
     const sentVariant = variantFor(lastAttempt);
@@ -445,6 +460,7 @@ async function finishTurn(t, live, outcome) {
                 ? { backgroundTask: { agent: backgroundTask.agent, description: (0, core_1.truncate)(backgroundTask.description, 80), ...(backgroundTask.sessionId ? { taskId: (0, runs_1.safeSessionId)(backgroundTask.sessionId) } : {}) } }
                 : {}),
             ...(cutOff ? { truncated: true } : {}),
+            ...(switchModel ? { switchModel } : {}),
             ...(metrics?.timedOut && metrics.stuckTool && !metrics.cancelled ? { stuckTool: (0, core_1.truncate)(metrics.stuckTool, 40) } : {}),
             timedOut: Boolean(metrics?.timedOut),
             cancelled: Boolean(metrics?.cancelled),
@@ -496,7 +512,7 @@ async function failTurn(t, live, error) {
             prompt: replay,
             ...(notSent(error) ? { notSent: true } : {}),
             ...(bound
-                ? { sessionId: bound.id, cwd, turns: bound.turns, tokensIn: bound.tokensIn, tokensOut: bound.tokensOut, cost: bound.cost, toolOutputBytes: bound.toolOutputBytes }
+                ? { sessionId: bound.id, cwd, turns: bound.turns, tokensIn: bound.tokensIn, tokensOut: bound.tokensOut, cost: bound.cost, toolOutputBytes: bound.toolOutputBytes, model: bound.lastModel, context: bound.context }
                 : {})
         }
     };

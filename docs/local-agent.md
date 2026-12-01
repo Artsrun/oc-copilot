@@ -122,6 +122,19 @@ OpenCode 1"; report that instead of changing it.
    OpenCode that lists agents in stages (2.0, 2.1, 2.2.7, 2.3.x), so report
    the version with the result.
 4. The release's quick pass in `docs/manual-checks.md`, if the owner wants it.
+5. 0.0.251, in the same Local chat after step 3's answer (OpenCode 2 only):
+   - The answer ends with one italic line like `2.1s · 92.2 tok/s · TTFT 1.2s · ctx 13.9k (1%) · $0.01`.
+     Report it, and the version and model.
+   - `@oc /btw which file did you read first?`: an answer, then "Side answer: not added to
+     the session". Then `@oc /session`: the turn count is the same as before `/btw`.
+   - `@oc /dev create a file named ocb-undo-check.txt containing hi`, then `@oc /undo`: the
+     file is gone and the answer names it; a Redo chip shows. Take the chip: the file is
+     back. Delete the file yourself afterwards (`/undo` again, or by hand).
+   - In the Output channel **OpenCode: Show Log**, during that `/dev` turn: count the lines
+     `permission external_directory (…/Temp/opencode/*)`. 0.0.250 logged about 20 per
+     long turn; 0.0.251 should log none for that folder on Windows. Report the count and
+     the `/api/info` folder if Diagnose or the log names it (REFS 0.0.251: the Windows
+     form of the rule is not measured).
 
 ### 7. Real-binary probes (optional, most wanted on Windows and macOS)
 
@@ -129,6 +142,7 @@ OpenCode 1"; report that instead of changing it.
 npm run compile
 node scripts/probe-opencode2.js opencode
 node scripts/probe-readonly.js opencode
+node scripts/probe-revert-btw.js opencode
 ```
 
 Paste every `ok` and `FAIL` line and the `ROWS` summary. Change nothing if a

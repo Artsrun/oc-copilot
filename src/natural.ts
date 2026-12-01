@@ -531,7 +531,9 @@ const cueChipsIn = (
     }
     if (turnKind === "dev" && edited.length) {
         const file = edited.length === 1 ? edited[0].split(/[\\/]/).pop() ?? edited[0] : "";
-        out.push(cueChip("review1", "plan", file ? naturalText("review1", { file }) : naturalText("reviewN", { n: String(edited.length) })));
+        // In /dev (0.0.251): a read-only review only listed what /dev then had to be asked
+        // to fix — the chip re-sent in dev three times in one day (Jan's 2026-11-30 log).
+        out.push(cueChip("review1", "dev", file ? naturalText("review1", { file }) : naturalText("reviewN", { n: String(edited.length) })));
         const ranTests = input.steps.some((s) => /\btest/i.test(s.detail ?? "") && /bash|shell|run/i.test(s.tool));
         if (TESTS_FAILED.test(tailText) && !NO_FAILURES.test(tailText)) {
             out.push(cueChip("fixTests", "dev", naturalText("fixTests")));

@@ -12,7 +12,7 @@ export * from "./chips";
 // One source of truth for the control commands: the manifest's
 // `chatParticipants[].commands`, the runtime set, and the typed-`/word`
 // regex all derive from this, so they cannot drift (the LB group guards it).
-export const SLASH_COMMANDS = ["new", "session", "sessions", "help", "model", "ping", "env", "stop", "compact"] as const;
+export const SLASH_COMMANDS = ["new", "session", "sessions", "help", "model", "ping", "env", "stop", "compact", "btw", "undo", "redo"] as const;
 const CONTROL_COMMANDS = new Set<string>(SLASH_COMMANDS);
 const KIND_COMMANDS: Record<string, ChatKind> = {
     plan: "plan",
@@ -129,6 +129,9 @@ export function helpMarkdown(): string {
         "| `/sessions` | This folder's sessions: continue, fork, close or delete one |",
         "| `/stop` | Stop a run still going on the server (closing the chat does not) |",
         "| `/compact` | Summarise this chat's session now (one model pass), as autocompact does |",
+        "| `/btw <question>` | A side question answered from this chat's session; nothing is added to it (OpenCode 2) |",
+        "| `/undo` | Take your last message out of the session, and its file changes; again for the one before (OpenCode 2) |",
+        "| `/redo` | Put back what `/undo` took out, one message at a time (OpenCode 2) |",
         "| `/new` | Start a fresh session |",
         "| `/model` | Show and change the model chain |",
         "| `/ping` | Connectivity check — no model call, no cost |",

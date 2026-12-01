@@ -3,6 +3,31 @@
 Full release history, newest first; releases before the last one are condensed
 to their summary and headlines. The README ships the last five.
 
+### 0.0.251
+
+- **`/btw <question>`**: a side question answered from this chat's OpenCode session,
+  with nothing added to it (OpenCode 2's `…/generate`: no tools, and it answers while a
+  run is going). The answer says it was not added, with its time and cost. Check `BW`.
+- **`/undo` and `/redo`**: `/undo` takes your last message out of the session, with its
+  file changes, and names the files; again, the one before. `/redo` puts them back one
+  message at a time, and a Redo chip follows `/undo`. Your next message makes it final.
+  OpenCode 2's staged revert; a running session is told to `/stop` first. Check `UR`.
+- **A footer under each finished answer**, as OpenCode's terminal shows it: time ·
+  tokens per second (the model's own time, tools left out) · TTFT (time to first token)
+  · context and its share of the window · cost. `turnFooter` turns it off. Check `TF`.
+- **A rate limit hands off.** With another model in the chain (`fallbackModels`), a
+  rate-limited attempt is given up at its second retry and the next model continues;
+  waiting it out took 100 s in one logged turn. With none, the live line names the
+  model to switch to, and after Stop a **Continue on …** chip, naming that model, leads. Check `RL`.
+- **Fewer permission round trips in `/dev`**: a `/dev` session may read OpenCode 2's own
+  scratch folder (`…/opencode`, where a long tool output is kept) without an ask per
+  file. A rule on that session only: an `always` reply saved a project-wide permission
+  on 2.4.3. Read-only turns are unchanged. Check `PE`.
+- **The Review chip after `/dev` runs in `/dev`**, and fixes what it finds. Check `LD`.
+- OpenCode **2.4.3** passes every probe (`probe-opencode2.js` 30/30, `probe-readonly.js`
+  9/9, `probe-mcp.js` 19/19, `probe-data-folder.js` 11/11) and is a pinned nightly cell.
+  New `scripts/probe-revert-btw.js` (REFS 0.0.251).
+
 ### 0.0.250
 
 - **Fixed: a prompt that may have been delivered is not retried as a stale session**

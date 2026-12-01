@@ -2,7 +2,7 @@
   "name": "opencode-copilot-bridge",
   "displayName": "OpenCode Copilot Bridge",
   "description": "Delegate research, planning, and development to OpenCode from GitHub Copilot Chat.",
-  "version": "0.0.250",
+  "version": "0.0.251",
   "publisher": "local",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -56,7 +56,7 @@
         "id": "opencodeCopilotBridge.chat",
         "name": "oc",
         "fullName": "OpenCode Copilot Bridge",
-        "description": "One ongoing OpenCode session. Describe the task (plan, the default agent), or use /dev /parallel /worktree /sessions /compact /new /model /help, or dev:, model:id inline.",
+        "description": "One ongoing OpenCode session. Describe the task (plan, the default agent), or use /dev /parallel /worktree /sessions /compact /btw /undo /new /model /help, or dev:, model:id inline.",
         "isSticky": true,
         "commands": [
           {
@@ -98,6 +98,18 @@
           {
             "name": "compact",
             "description": "Summarise this chat's OpenCode session now — one model pass"
+          },
+          {
+            "name": "btw",
+            "description": "A side question answered from this chat's session — nothing is added to it (OpenCode 2)"
+          },
+          {
+            "name": "undo",
+            "description": "Take your last message out of the session, its file changes too (OpenCode 2)"
+          },
+          {
+            "name": "redo",
+            "description": "Put back what /undo took out, one message at a time (OpenCode 2)"
           },
           {
             "name": "model",
@@ -477,6 +489,11 @@
             "type": "boolean",
             "default": true,
             "description": "Capture OpenCode's reasoning (via --thinking) and stream it live on the chat progress line. Copilot Chat cannot render collapsible blocks, so the reasoning is never dumped into the chat body."
+          },
+          "opencodeCopilotBridge.turnFooter": {
+            "type": "boolean",
+            "default": true,
+            "description": "One quiet line under each finished answer, as OpenCode's own terminal shows it: time, tokens per second (model time only), time to first token (TTFT), context used and cost."
           },
           "opencodeCopilotBridge.clarifyVaguePrompts": {
             "type": "boolean",

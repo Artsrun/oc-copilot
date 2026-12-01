@@ -38,6 +38,11 @@ async function runServer(options, run) {
     const cursor = { n: 0, last: {} };
     const partKinds = new Map();
     let lastRetry = -1;
+    let giveUp = () => undefined;
+    const givenUp = new Promise((_, reject) => {
+        giveUp = reject;
+    });
+    givenUp.catch(() => undefined);
     let aborting = false;
     const base = options.serverUrl ?? (await (0, net_1.ensureServer)(options.cwd));
     const readOnly = Boolean(options.readOnly);
@@ -96,6 +101,13 @@ async function runServer(options, run) {
             if (retry.attempt !== lastRetry) {
                 lastRetry = retry.attempt;
                 core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] ${(0, followups_1.mark)("quiet")} provider retry ${retry.attempt}: ${retry.message || "no reason given"}`);
+                if (metrics_1.RATE_LIMITED.test(retry.message)) {
+                    metrics.rateLimits = (metrics.rateLimits ?? 0) + 1;
+                    const at = options.rateLimitHandoffAt;
+                    if (at && metrics.rateLimits >= at) {
+                        giveUp(Object.assign(new Error(`rate-limited ${metrics.rateLimits} times`), { code: "ERATELIMIT_BRIDGE" }));
+                    }
+                }
             }
             options.onRetry?.(retry);
             return;
@@ -154,19 +166,23 @@ async function runServer(options, run) {
                 }, 1000);
                 idleTimer.unref?.();
             });
-            resp = await Promise.race([pending, watchdog]);
+            resp = await Promise.race([pending, watchdog, givenUp]);
         }
         else {
-            resp = await pending;
+            resp = await Promise.race([pending, givenUp]);
         }
     }
     catch (error) {
         const code = error.code;
-        if (code === "ETIMEDOUT_BRIDGE" || code === "ECANCELLED_BRIDGE") {
-            metrics.timedOut = code === "ETIMEDOUT_BRIDGE";
+        if (code === "ETIMEDOUT_BRIDGE" || code === "ECANCELLED_BRIDGE" || code === "ERATELIMIT_BRIDGE") {
+            metrics.timedOut = code !== "ECANCELLED_BRIDGE";
             if (idleFired) {
                 metrics.idleTimeout = true;
                 core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] ${(0, followups_1.mark)("quiet")} ${error.message} — aborting the server run`);
+            }
+            if (code === "ERATELIMIT_BRIDGE") {
+                metrics.rateLimited = true;
+                core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] ${(0, followups_1.mark)("quiet")} ${error.message} — aborting the server run for the next model`);
             }
             aborting = true;
             const abort = (0, oc_api_1.api)(base).sessionAbort(options.cwd, sessionId, 5000).catch(() => undefined);

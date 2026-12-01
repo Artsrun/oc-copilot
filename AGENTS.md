@@ -34,7 +34,7 @@ before its green was trusted.
 | `src/heartbeat.ts` | The live turn: heartbeat (plain live lines + milestone ticker; finished accordions with `groupProgress`; a subagent's tool over its `task` row), **`chatStream`** (nothing after Stop, never throws, one pill badger per turn), `thoughtLine`. |
 | `src/lanes.ts` | `/parallel`: `splitLanes` (`\|` `;;` `---` only), `runParallelLanes`, the lane store behind Merge / Retry, `retryLanesPrompt`. |
 | `src/chips.ts` | **`followupsFor`**: state chips first (Resume a subagent, Compact), then the answer's own (`suggestFollowups`, kept per turn); a `/worktree` turn's editing chips, kept at `WORKTREE_TURN` and sent as `/worktree`. |
-| `src/chat-commands.ts` | Control commands — `/help` `/new` `/model` `/ping` `/env` `/session` `/sessions` `/stop` `/compact`: answers without a turn (`/compact` is one summarize pass). |
+| `src/chat-commands.ts` | Control commands — `/help` `/new` `/model` `/ping` `/env` `/session` `/sessions` `/stop` `/compact` `/btw` `/undo` `/redo`: answers without a turn (`/compact` is one summarize pass; `/btw` one `sessionGenerate`; `/undo` and `/redo` move OpenCode 2's staged revert, `sessionRevert` / `sessionUnrevert`). |
 | `src/chat-sessions.ts` | **/sessions**: the picker and Continue / Fork / Close / Delete; binds a chat by returning `{sessionId, turns, cwd}` metadata. |
 | `src/sessions.ts` | OpenCode's session store over HTTP: list, last messages, fork (+ headless rules back), archive, delete. |
 | `src/compose.ts` | **The /parallel composer**: one `createQuickPick` per lane, `laneProblem` (the real splitter), insert via `chat.open` + `isPartialQuery`. |
@@ -179,8 +179,9 @@ does not run the suite.
 
 CI runs the same gate (`.github/workflows/ship.yml`: Linux, Windows, macOS, every
 push and pull request) and, nightly, the real-binary probes, one job per
-OpenCode version (`probes.yml`: 1.19.0, 1.19.5, 1.19.6, 2.0.29, 2.2.5, 2.2.7, 2.3.0 and 2.3.2 must pass, the latest 2.x may fail;
-one job per 2.x for `probe-data-folder.js`; `probe-mcp.js` on 1.19.5, 1.19.6, 2.3.0 and 2.3.2),
+OpenCode version (`probes.yml`: 1.19.0, 1.19.5, 1.19.6, 2.0.29, 2.2.5, 2.2.7, 2.3.0, 2.3.2 and 2.4.3 must pass, the latest 2.x may fail;
+one job per 2.x for `probe-data-folder.js`; `probe-mcp.js` on 1.19.5, 1.19.6, 2.3.0, 2.3.2 and 2.4.3;
+`probe-revert-btw.js` on 2.3.0 and 2.4.3),
 and the chat participant API (`api-watch.yml`: `scripts/check-vscode-api.js` on
 `vscode.d.ts`'s main branch, and a typecheck against the newest `@types/vscode`).
 
@@ -226,6 +227,7 @@ A probe measures one thing on this machine and prints it. Paste its output.
 | `scripts/probe-opencode2.js` | With `opencode2`, against a real 2.x through `out/`: text turn, plan writes (absent ×3), `/dev` and enforcement-off controls (`CREATED`), a subagent, Stop, `/sessions`; reads outside the folder and `.env` (refused), `/dev` outside (known), MCP only via `readOnlyTools`, plan first on a fresh server, effort with no model named. Expectations that differ by version name the version measured. |
 | `scripts/probe-data-folder.js` | Two real binaries, one data folder, through `out/`: does 2.x import a 1.x folder, does a chat bound to a 1.x session go on, does 1.x still open it, and what each sees afterwards. Row counts from a copy of the database. |
 | `scripts/probe-mcp.js` | Against a real binary, `out/oc-mcp-server.js` driven over stdio as an MCP client drives it (`scripts/fixtures/mcp-client.js`): `opencode_ask` writes (absent ×3), reads outside the folder and `.env` (refused), a session continued by `sessionId`, a job handed back and collected, `opencode_cancel` and the client's own cancel, the same session answering at once after a stop, `--dev` and its control (`CREATED`), stdin closed (the server and its OpenCode gone). |
+| `scripts/probe-revert-btw.js` | OpenCode 2's routes behind `/btw`, `/undo` and `/redo`, and a permission reply of `always`, raw HTTP against a real 2.x and the scripted model: `…/generate` answers, leaves history as it was, offers no tools and answers while the session runs; `…/revert/stage` takes the turn's file out and lists it, again moves the boundary back, forward again, `DELETE …/revert` puts all back, a prompt after a stage commits it first, a running session answers 409; `always` saves a project-wide permission (a new session asks nothing), a session rule stays in its session; a session `PATCH` replaces the rules. |
 | `scripts/probe-ahp.js` | Route H: the third-party `opencode-ahp` plugin (an AHP listener inside `opencode serve`; `npm install` it into a temp prefix and read it first) against a real 2.x, a raw AHP 1.0.0 client: listener after a location boot, `initialize`, `createSession`, the agent picker; plan writes (shell, write, through `explore`: absent ×3 on the bridge's server, recorded on a stock one) and the build control (`CREATED`); Stop, and the next turn. Stock server, the bridge's, and the bridge's with the plugin in `OPENCODE_CONFIG_CONTENT` (nothing in the workspace). |
 | `scripts/record-wire-fixtures.js` | Records a real 1.x and 2.x server's frames per scripted turn into `scripts/fixtures/wire-v*.json`, the `TW` fakes' input. |
 | `scripts/probe-model.js` | The scripted OpenAI-compatible model both use (`[[probe:<action>]]`): every tool attempt certain, no provider, no cost. |
@@ -464,6 +466,29 @@ history belongs in `CHANGELOG.md`, not in the source.
   `flat()`, `evaluate` is `findLast`). A rule cannot be removed, only outranked:
   a `/dev` turn after a read-only one appends the dev agent's own `task` rules
   (`GET /agent` → `permission`), and the fake models the merge (`RO`, `PM`).
+  **OpenCode 2 REPLACES them** (`PATCH /api/session/:id {permissions}`, 2.4.3,
+  `probe-revert-btw.js`): the bridge sends its whole set on every PATCH, so both hold;
+  the 2.x fake replaces (`PE`). A rule meant to last must be in every set a turn sends.
+- **A permission reply of `always` is project-wide on OpenCode 2** (2.4.3): it lands in
+  `/api/permission/saved` for the project, and a new session asks nothing. The bridge
+  never sends it. A `/dev` session's reads of OpenCode's own scratch folder (`…/opencode`,
+  named by `/api/info`; a long tool output is kept there) are a rule on that session
+  instead (`scratchRules`, `serverTmpDir`), which a read-only turn's PATCH replaces (`PE`).
+- **OpenCode 2's staged revert (`/undo`, `/redo`; 2.3.0 and 2.4.3):** a stage at a user
+  message takes it and every later one out, files included, and lists the files; the
+  messages stay listed (newest first), and the session's `revert` names the start. A stage
+  at an older message moves the boundary back, at a newer one forward; `DELETE` puts all
+  back; the next prompt commits it before its run starts. A running session answers 409
+  `SessionBusyError`, and so does one for ~100 ms after its run's last event (`UR`).
+- **`…/generate` is `/btw`** (2.3.0, 2.4.3): text from the session's context, history
+  untouched, no tools (a write it was asked for stayed absent), answered while the session
+  runs; its cost counts in OpenCode's session totals, not in the bridge's turn books (`BW`).
+- **A rate limit with another model in the chain hands off at its second retry**
+  (`rateLimitHandoffAt`, `RATE_LIMITED`): the attempt is given up as an idle stall is, so
+  the next model continues the same session. An attempt that produced nothing hands the
+  task over again, as a stall does: a fixture that rate-limits every model never ends
+  (`onlyModel` in a script). Without a model left, the live line and a chip after Stop name
+  `modelAfterRateLimit` (`RL`).
 - **OpenCode 2 is another program called `opencode`** (`@opencode/cli`, 2.0.27):
   its `serve` answers every path but `/api` with its web app (HTML 200) and
   prints a password; its `run` rejects `--attach --dir --variant --pure`; new

@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import { config, logChannel, stamp } from "./core";
 import { extensionContext } from "./host";
 import { StepRecord } from "./metrics";
-import { CASES, ChipKey, Outcome, chipLabel, chipOf, fillPrompt } from "./followups";
+import { CASES, ChipKey, Outcome, chipLabel, chipOf, fillPrompt, prompt as promptText } from "./followups";
 import { naturalFollowups } from "./natural";
 import { failedLanes, recallLanes, retryLanesPrompt, splitLanes } from "./lanes";
 
@@ -150,6 +150,8 @@ export function resetChipBackoff(): void {
 // "the next message". Words and cases live in ./followups.json. At most three:
 // a fourth wraps in the ~320px Chat view.
 
+const PROMPT_CONTINUE = promptText("CONTINUE");
+
 // A replayed prompt carries its kind in front; a chip keeps it in `command`.
 const stripKind = (text: string): string => text.replace(/^\/(?:dev|plan)\b\s*/i, "");
 
@@ -171,7 +173,12 @@ export function outcomeOf(metadata: Record<string, unknown>): Outcome {
         case "stop":
         case "worktree":
         case "compact":
+        case "btw":
+        case "redo":
             return "silent";
+        // /undo: the way back is the next message.
+        case "undo":
+            return "undone";
         case "clarify":
             return "clarify";
         case "parallel":
@@ -226,6 +233,12 @@ export function followupsFor(metadata: Record<string, unknown>): vscode.ChatFoll
     const outcome = outcomeOf(metadata);
     const kind: "dev" | "plan" = metadata.agent === "dev" || metadata.kind === "dev" ? "dev" : "plan";
     const own = typeof metadata.prompt === "string" ? metadata.prompt : undefined;
+    // Rate-limited with no answer (0.0.251): the session holds the task, so Continue, on another model.
+    const switchTo = typeof metadata.switchModel === "string" && /^[\w.@-]+\/\S+$/.test(metadata.switchModel) ? metadata.switchModel : "";
+    const switched = (list: vscode.ChatFollowup[]): vscode.ChatFollowup[] => {
+        const chip = switchTo ? chipOf("SWITCH_MODEL", kind, `model:${switchTo} ${PROMPT_CONTINUE}`) : undefined;
+        return chip ? [{ ...chip, label: `${chip.label} ${switchTo.split("/").pop()}` }, ...list].slice(0, 3) : list;
+    };
     const chips = (keys: readonly ChipKey[], text: Partial<Record<ChipKey, string>> = {}): vscode.ChatFollowup[] =>
         keys.flatMap((k) => {
             const chip = chipOf(k, kind, text[k]);
@@ -252,13 +265,15 @@ export function followupsFor(metadata: Record<string, unknown>): vscode.ChatFoll
             // A launch failure carries the user's words, and there may be no
             // session to "try again" in — so Retry resends them.
             const again = own ? stripKind(own) : "";
-            return chips(CASES[outcome], again ? { RETRY: again } : {}).map((chip) => {
+            return switched(chips(CASES[outcome], again ? { RETRY: again } : {}).map((chip) => {
                 if (metadata.kind === "parallel" && chip.command === kind && chip.prompt === again) {
                     chip.command = "parallel";
                 }
                 return chip;
-            });
+            }));
         }
+        case "cancelled":
+            return switched(chips(CASES.cancelled));
         case "failedStuck": {
             const tool = typeof metadata.stuckTool === "string" && metadata.stuckTool ? metadata.stuckTool : "tool";
             return chips(CASES.failedStuck, { SKIP_STUCK: fillPrompt("SKIP_STUCK", { tool }) });

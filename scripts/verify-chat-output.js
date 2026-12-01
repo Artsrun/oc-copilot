@@ -229,6 +229,7 @@ const settings = {
     autoCompact: false,
     autoCompactEveryTurns: 8,
     showThoughtProcess: true,
+    turnFooter: true,
     debugLog: false,
     fallbackModels: [],
     notifyOnCompletion: true,
@@ -2326,6 +2327,231 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
         add(`PS the next message goes to that session (${ps.next.map((p) => p.session).join(" ")})`,
             ps.next.length === 1 && ps.next[0].session === ps.sent[0]?.session && /Continue from where you stopped/.test(ps.next[0].text));
     }
+    // 0.0.251 TF: the TUI's per-message line under a finished answer. tok/s is the model's
+    // own time (after the first token, tools left out); nothing on a failed or stopped turn.
+    {
+        const { turnFooter } = require(path.join(__dirname, "..", "out", "format.js"));
+        const tfBase = { totalMs: 10000, firstByteMs: 1000, timedOut: false, hadOutput: true, sessionId: "s", cost: 0.0472, context: 2400,
+            tokens: { total: 0, input: 5000, output: 900, reasoning: 0, cache: { read: 0, write: 0 } }, steps: [{ tool: "bash", detail: "npm test", durationMs: 5000 }] };
+        const tfLine = turnFooter?.(tfBase, 64000) ?? "";
+        add(`TF the footer: time · tok/s over the model's own time · TTFT · context and its share · cost (${tfLine})`,
+            tfLine === "10.0s · 225.0 tok/s · TTFT 1.0s · ctx 2.4k (4%) · \\$0.0472");
+        const tfOverlap = turnFooter?.({ ...tfBase, steps: [{ tool: "task", detail: "x", durationMs: 9500 }] }) ?? "";
+        const tfFree = turnFooter?.({ ...tfBase, cost: 0, context: 0 }) ?? "";
+        add(`TF tools that fill the window leave tok/s out; no cost, no context, no limit leave theirs out (${tfOverlap} | ${tfFree})`,
+            tfOverlap === "10.0s · TTFT 1.0s · ctx 2.4k · \\$0.0472" && tfFree === "10.0s · 225.0 tok/s · TTFT 1.0s");
+        const tf = await oc2Use(async () => {
+            memento.clear();
+            const done = stream();
+            await global.__handler({ prompt: "explain the cart for the footer [[probe:text]]" }, { history: [] }, done.response, done.token);
+            // Each new chat clears the folder pointer: GA reads the once-per-folder new-chat note.
+            memento.clear();
+            settings.turnFooter = false;
+            const off = stream();
+            try {
+                await global.__handler({ prompt: "explain the cart without a footer [[probe:text]]" }, { history: [] }, off.response, off.token);
+            } finally {
+                settings.turnFooter = true;
+            }
+            memento.clear();
+            const failed = stream();
+            await global.__handler({ prompt: "explain the cart [[probe:initfail]]" }, { history: [] }, failed.response, failed.token);
+            // A stopped turn is not checked: its footer cannot be seen (the host drops
+            // everything after Stop), and a mutant without the guard stayed green.
+            return { done: done.chatMarkdown.join(""), off: off.chatMarkdown.join(""), failed: failed.chatMarkdown.join("") };
+        });
+        const tfShown = tf.done.match(/\*([^*\n]*TTFT[^*\n]*)\*/)?.[1] ?? "";
+        add(`TF a finished 2.x turn ends with the footer, under the answer (${tfShown})`,
+            /^\d+\.\ds( · [\d.]+ tok\/s)? · TTFT \d+\.\ds · ctx \d+(\.\dk)?( \(\d+%\))?$/.test(tfShown) && tf.done.indexOf(tfShown) > tf.done.indexOf("Hello from the scripted model."));
+        add("TF turnFooter: false shows none; a failed turn shows none", !/TTFT/.test(tf.off) && /Hello from the scripted model\./.test(tf.off) && !/TTFT/.test(tf.failed) && /instructions|Instruction|failed/i.test(tf.failed));
+    }
+
+    // 0.0.251 BW: /btw asks OpenCode 2's `…/generate` on the chat's session — its history
+    // untouched (2.4.3, probe-revert-btw.js) — and is not a turn: no prompt, no binding, no chips.
+    {
+        const bw = await oc2Use(async () => {
+            memento.clear();
+            const first = stream();
+            const result = await global.__handler({ prompt: "explain the cart for btw [[probe:text]]" }, { history: [] }, first.response, first.token);
+            const history = { history: [{ participant: "opencodeCopilotBridge.chat", result }] };
+            const prompts = oc2Prompts().length;
+            const declared = stream();
+            const declaredR = await global.__handler({ prompt: "[[say:The cart lives in cart.js.]] where is the cart?", command: "btw" }, history, declared.response, declared.token);
+            const typed = stream();
+            await global.__handler({ prompt: "/btw [[say:Typed side answer.]] and the tests?" }, history, typed.response, typed.token);
+            memento.clear();
+            const none = stream();
+            const generatedBefore = oc2Reqs().filter((r) => /\/generate$/.test(r.path ?? "")).length;
+            await global.__handler({ prompt: "anything?", command: "btw" }, { history: [] }, none.response, none.token);
+            const generated = oc2Reqs().filter((r) => /\/generate$/.test(r.path ?? ""));
+            const chips = global.__participant.followupProvider.provideFollowups(declaredR, {}, stream().token) || [];
+            return { result, declared: declared.chatMarkdown.join(""), declaredR, typed: typed.chatMarkdown.join(""), none: none.chatMarkdown.join(""), generated, generatedBefore, newPrompts: oc2Prompts().length - prompts, chips };
+        });
+        const bwSession = bw.result?.metadata?.sessionId;
+        add(`BW /btw asks the chat's own session through …/generate, with the question alone (${bw.generated.map((r) => `${r.path.split("/")[3]}:${JSON.stringify(r.body?.prompt)}`).join(" ")})`,
+            bw.generated.length === 2 && bw.generated.every((r) => r.path === `/api/session/${bwSession}/generate`) &&
+            bw.generated[0].body?.prompt === "[[say:The cart lives in cart.js.]] where is the cart?" && bw.generated[1].body?.prompt === "[[say:Typed side answer.]] and the tests?");
+        add("BW the answer shows, marked as not added to the session; typed /btw the same", /The cart lives in cart\.js\./.test(bw.declared) && /not added to the session/.test(bw.declared) && /Typed side answer\./.test(bw.typed));
+        add(`BW no prompt is posted and the turn binds nothing (${bw.newPrompts} prompts, ${JSON.stringify(bw.declaredR?.metadata)})`,
+            bw.newPrompts === 0 && bw.declaredR?.metadata?.kind === "btw" && bw.declaredR.metadata.sessionId === undefined && bw.chips.length === 0);
+        add("BW a chat with no session asks nothing and says why", bw.generatedBefore === bw.generated.length && /no OpenCode session yet/.test(bw.none));
+        const v1Api = require(path.join(__dirname, "..", "out", "oc-api.js")).api("http://127.0.0.1:9");
+        const bwV1 = await v1Api.sessionGenerate?.(work, "ses_x", "q", 1000).then(() => "answered", (e) => e.code);
+        add(`BW OpenCode 1 has no such route: refused, never sent (${bwV1})`, bwV1 === "ENEEDSOPENCODE2");
+    }
+
+    // 0.0.251 UR: /undo and /redo over OpenCode 2's staged revert (2.4.3): a stage at a user
+    // message takes it and the later ones out, files included; an older one moves the
+    // boundary back, a newer one forward; clearing it puts all back; a prompt makes it final;
+    // a running session answers 409.
+    {
+        const ur = await oc2Use(async () => {
+            memento.clear();
+            const turn = async (prompt, history = { history: [] }, command) => {
+                const st = stream();
+                const result = await global.__handler({ prompt, ...(command ? { command } : {}) }, history, st.response, st.token);
+                return { result, chat: st.chatMarkdown.join(""), st };
+            };
+            const nothing = await turn("", { history: [] }, "undo");
+            const t1 = await turn("dev: first change [[edits:a.js]] [[probe:text]]");
+            const h = (r) => ({ history: [{ participant: "opencodeCopilotBridge.chat", result: r }] });
+            const t2 = await turn("dev: second change [[edits:b.js]] [[probe:text]]", h(t1.result));
+            const sid = t2.result?.metadata?.sessionId;
+            const reqsOf = () => oc2Reqs().filter((r) => /\/revert/.test(r.path ?? ""));
+            const undo1 = await turn("", h(t2.result), "undo");
+            const undo2 = await turn("/undo", h(t2.result));
+            const undo3 = await turn("", h(t2.result), "undo");
+            const redo1 = await turn("", h(t2.result), "redo");
+            const redo2 = await turn("", h(t2.result), "redo");
+            const redo3 = await turn("", h(t2.result), "redo");
+            const revertReqs = reqsOf();
+            const chips = global.__participant.followupProvider.provideFollowups(undo1.result, {}, stream().token) || [];
+            // Busy: a run going in this session, then /undo.
+            const slow = stream();
+            const slowRun = global.__handler({ prompt: "stream it [[probe:slow]]" }, h(t2.result), slow.response, slow.token);
+            await waitFor(() => slow.chatMarkdown.join("").includes("slow"), 5000);
+            const busy = await turn("", h(t2.result), "undo");
+            const busyReqs = reqsOf().length - revertReqs.length;
+            slow.token.cancel();
+            await slowRun;
+            await new Promise((r) => setTimeout(r, 300));
+            // A prompt after /undo makes it final: nothing left to redo.
+            const undo4 = await turn("", h(t2.result), "undo");
+            const t3 = await turn("dev: third change [[probe:text]]", h(t2.result));
+            const redoAfter = await turn("", h(t3.result), "redo");
+            return { nothing, sid, undo1, undo2, undo3, redo1, redo2, redo3, revertReqs, chips, busy, busyReqs, undo4, redoAfter, t3, after: reqsOf().length };
+        });
+        const stageAt = (r) => r.body?.messageID;
+        const urStages = ur.revertReqs.map((r) => `${r.method} ${r.path.split("/").slice(4).join("/")}${r.body?.messageID ? `@${r.body.messageID.slice(12, 16)}` : ""}`);
+        add(`UR /undo with no session says so and asks nothing (${ur.nothing.chat.slice(0, 60)})`, /Nothing to undo — this chat has no OpenCode session yet/.test(ur.nothing.chat));
+        add(`UR /undo stages at the newest message, files included, and names its files (${urStages.join(" ")}; ${ur.undo1.chat.replace(/\s+/g, " ").slice(0, 200)})`,
+            ur.revertReqs[0]?.method === "POST" && ur.revertReqs[0].path === `/api/session/${ur.sid}/revert/stage` && ur.revertReqs[0].body?.files === true &&
+            /Undid "second change/.test(ur.undo1.chat) && /`b\.js` \(modified\)/.test(ur.undo1.chat) && !/a\.js/.test(ur.undo1.chat) && /Copilot's chat above still shows it/.test(ur.undo1.chat));
+        add(`UR /undo again (typed) moves the boundary back a message: both files listed (${ur.undo2.chat.replace(/\s+/g, " ").slice(0, 160)})`, stageAt(ur.revertReqs[1]) !== stageAt(ur.revertReqs[0]) && /Undid "first change/.test(ur.undo2.chat) && /`a\.js`/.test(ur.undo2.chat) && /`b\.js`/.test(ur.undo2.chat));
+        add("UR nothing more to undo past the first message: no request", ur.revertReqs.filter((r) => r.method === "POST").length === 3 && /Nothing more to undo/.test(ur.undo3.chat));
+        add(`UR /redo steps forward one message, then clears the revert; once more, nothing to redo (${urStages.slice(2).join(" ")})`,
+            stageAt(ur.revertReqs[2]) === stageAt(ur.revertReqs[0]) && /Put back "first change/.test(ur.redo1.chat) && /Still undone after it: "second change/.test(ur.redo1.chat) &&
+            ur.revertReqs[3]?.method === "DELETE" && /Nothing is undone now/.test(ur.redo2.chat) && ur.revertReqs.length === 4 && /Nothing to redo/.test(ur.redo3.chat));
+        add(`UR /undo leaves one chip, Redo, as /redo (${ur.chips.map((c) => `${c.label}:${c.command}`).join(" ")})`, ur.chips.length === 1 && ur.chips[0].command === "redo" && /Redo/.test(ur.chips[0].label));
+        add(`UR /undo while the session runs says so and stages nothing (${ur.busyReqs} requests)`, ur.busyReqs === 0 && /is still running/.test(ur.busy.chat) && /\/stop/.test(ur.busy.chat));
+        add("UR a message after /undo makes it final: /redo then has nothing", /Undid/.test(ur.undo4.chat) && /Hello from the scripted model\./.test(ur.t3.chat) && /Nothing to redo/.test(ur.redoAfter.chat));
+        const v1Api = require(path.join(__dirname, "..", "out", "oc-api.js")).api("http://127.0.0.1:9");
+        const urV1 = await Promise.all([v1Api.sessionRevertState?.(work, "s", 1000), v1Api.sessionRevert?.(work, "s", "msg_a", 1000), v1Api.sessionUnrevert?.(work, "s", 1000)].map((p) => Promise.resolve(p).then(() => "sent", (e) => e.code)));
+        add(`UR OpenCode 1 has no such route: refused, never sent (${urV1.join(" ")})`, urV1.every((c) => c === "ENEEDSOPENCODE2"));
+    }
+
+    // 0.0.251 RL: a rate limit with another model in the chain hands off at its second retry
+    // (Jan's 2026-11-30 log: gpt-6.2-sol retried 5 times over 100 s, then Stop and a manual
+    // switch); with none left, the live line names the way out and Stop leaves its chip.
+    {
+        const models = require(path.join(__dirname, "..", "out", "models.js"));
+        const info = { "gw/a": { id: "gw/a" }, "gw/b": { id: "gw/b" }, "other/c": { id: "other/c" } };
+        const pick = (current, model, fallbacks) => {
+            const saved = [settings.model, settings.fallbackModels];
+            Object.assign(settings, { model, fallbackModels: fallbacks });
+            try {
+                return models.modelAfterRateLimit?.(current, info);
+            } finally {
+                [settings.model, settings.fallbackModels] = saved;
+            }
+        };
+        add("RL after a rate limit: the pinned model, else a fallback, else the gateway's next — never the same one",
+            pick("gw/a", "gw/z", []) === "gw/z" && pick("gw/a", "gw/a", ["gw/y"]) === "gw/y" && pick("gw/a", "", []) === "gw/b" && pick(undefined, "", []) === undefined && pick("gw/b", "gw/b", []) === "gw/a");
+        const limited = "openai/gpt-6.2-sol is temporarily rate-limited upstream";
+        oc2Script("rl-hold", { paceMs: 60, hold: true, onlyModel: "scripted", events: [{ retry: { attempt: 2, message: limited } }, { retry: { attempt: 3, message: limited } }, { retry: { attempt: 4, message: limited } }] });
+        const savedAgentModel = process.env.FAKE_OC2_AGENT_MODEL;
+        process.env.FAKE_OC2_AGENT_MODEL = "probe/other";
+        const rl = await oc2Use(async () => {
+            const saved = [settings.model, settings.fallbackModels];
+            try {
+                memento.clear();
+                Object.assign(settings, { model: "probe/scripted", fallbackModels: ["probe/other"] });
+                const handed = stream();
+                const t0 = Date.now();
+                const handedR = await global.__handler({ prompt: "dev: fix the cart [[script:rl-hold]]" }, { history: [] }, handed.response, handed.token);
+                const ms = Date.now() - t0;
+                const sent = oc2Prompts();
+                const models = oc2Reqs().filter((r) => /\/model$/.test(r.path ?? "") && r.method === "POST").map((r) => r.body?.model?.id);
+                const interrupts = oc2Reqs().filter((r) => /\/interrupt$/.test(r.path ?? "")).length;
+                // None left: the line names the way out; Stop leaves the chip.
+                Object.assign(settings, { model: "probe/other", fallbackModels: [] });
+                memento.clear();
+                const alone = stream();
+                const run = global.__handler({ prompt: "dev: model:probe/scripted fix the cart alone [[script:rl-hold]]" }, { history: [] }, alone.response, alone.token);
+                await waitFor(() => alone.progress.filter((l) => /rate-limited/.test(l)).length >= 2, 8000);
+                alone.token.cancel();
+                const aloneR = await run;
+                const chips = global.__participant.followupProvider.provideFollowups(aloneR, {}, stream().token) || [];
+                return { handed, handedR, ms, sent, models, interrupts, alone, aloneR, chips };
+            } finally {
+                [settings.model, settings.fallbackModels] = saved;
+            }
+        });
+        if (savedAgentModel === undefined) delete process.env.FAKE_OC2_AGENT_MODEL;
+        else process.env.FAKE_OC2_AGENT_MODEL = savedAgentModel;
+        add(`RL with a fallback: the attempt is given up at the second rate-limit retry and the next model continues (${rl.ms}ms; models ${rl.models.join(",")}; ${rl.sent.length} prompts; ${rl.interrupts} interrupts; ${logLines.filter((l) => /rate-limited \d+ times|handoff →/.test(l)).slice(-2).join(" / ").slice(0, 300)})`,
+            rl.sent.length === 2 && rl.interrupts >= 1 && rl.models.at(-1) === "other" && /Hello from the scripted model\./.test(rl.handed.chatMarkdown.join("")) &&
+            logLines.some((l) => /rate-limited 2 times — aborting the server run for the next model/.test(l)) && logLines.some((l) => /handoff → probe\/other \(rate limit\)/.test(l)));
+        add("RL the live line says why it handed off", rl.handed.progress.some((l) => /Rate-limited — handing off to probe\/other/.test(l)));
+        add(`RL with no model left: the line names the way out (${(rl.alone.progress.find((l) => /Stop, then/.test(l)) ?? "").slice(0, 120)})`,
+            rl.alone.progress.some((l) => /rate-limited upstream · next in \d+s · Stop, then Continue on other/.test(plain(l))));
+        add(`RL …and after Stop, Continue on that model leads the chips (${rl.chips.map((c) => `${c.label}=${c.command}:${c.prompt.slice(0, 40)}`).join(" | ")})`,
+            rl.aloneR?.metadata?.switchModel === "probe/other" && rl.chips[0]?.command === "dev" && /^\S+ Continue on other$/.test(rl.chips[0]?.label ?? "") &&
+            rl.chips[0]?.prompt.startsWith("model:probe/other ") && rl.chips.some((c) => /Continue$/.test(c.label)));
+    }
+
+    // 0.0.251 PE: a /dev session may read OpenCode 2's own scratch folder without an ask each
+    // time (~20 approvals in one turn of Jan's log). A session rule, not `always`, which
+    // saved a project-wide permission on 2.4.3; only a folder named `…/opencode`.
+    {
+        const pe = await oc2Use(async () => {
+            const out = {};
+            for (const [key, tmp] of [["linux", "/tmp/opencode"], ["windows", "C:\\Users\\jan\\AppData\\Local\\Temp\\opencode"], ["bare", "/tmp"]]) {
+                process.env.FAKE_OC2_TMP = tmp;
+                try {
+                    memento.clear();
+                    const dev = stream();
+                    const devR = await global.__handler({ prompt: "dev: change the cart [[probe:text]]" }, { history: [] }, dev.response, dev.token);
+                    const plan = stream();
+                    await global.__handler({ prompt: "explain the cart after it [[probe:text]]" }, { history: [{ participant: "opencodeCopilotBridge.chat", result: devR }] }, plan.response, plan.token);
+                    const created = oc2Reqs().filter((r) => r.method === "POST" && r.path === "/api/session").at(-1);
+                    const patched = oc2Reqs().filter((r) => r.method === "PATCH" && r.path === `/api/session/${devR?.metadata?.sessionId}` && r.body?.permissions).at(-1);
+                    out[key] = { created: created?.body?.permissions ?? [], patched: patched?.body?.permissions };
+                } finally {
+                    delete process.env.FAKE_OC2_TMP;
+                    ext.deactivate();
+                }
+            }
+            return out;
+        });
+        const scratch = (rules) => rules.filter((r) => r.action === "external_directory").map((r) => `${r.effect}:${r.resource}`);
+        add(`PE a /dev session gets an allow for OpenCode's scratch folder (${scratch(pe.linux.created).join(" ")})`, JSON.stringify(scratch(pe.linux.created)) === JSON.stringify(["allow:/tmp/opencode/*"]));
+        add(`PE a Windows scratch folder: both slash forms (${scratch(pe.windows.created).join(" ")})`,
+            JSON.stringify(scratch(pe.windows.created)) === JSON.stringify(["allow:C:/Users/jan/AppData/Local/Temp/opencode/*", "allow:C:\\Users\\jan\\AppData\\Local\\Temp\\opencode/*"]));
+        add("PE a folder not named …/opencode (a bare temp) gets nothing", scratch(pe.bare.created).length === 0);
+        add(`PE the read-only turn after it replaces the session's rules without it (${scratch(pe.linux.patched ?? []).length} scratch rules, ${pe.linux.patched ? pe.linux.patched.length : "no"} rules sent)`,
+            Array.isArray(pe.linux.patched) && pe.linux.patched.some((r) => r.action === "subagent" || r.action === "task") && scratch(pe.linux.patched).length === 0);
+    }
     // 0.0.225: a running tool part before its input arrives is `{}` — the row read
     // `glob: {}` for 40 s (0.0.223 live). It names nothing yet, so no row.
     add("SE a tool call with no input yet has no detail (no `glob: {}` row); real input still shows",
@@ -4008,8 +4234,8 @@ const lbProvider = (global.__participant || {}).followupProvider;
         add("LD a dev turn that refused as plan offers to apply now", ldRefusal.some((f) => f.label === NL("applyNow") && f.command === "dev"));
         const ldEdited = sf({ agent: "dev", answer: "Done.", steps: [{ tool: "edit", detail: "a.ts" }] });
         add(
-            "LD a dev turn that edited one file offers to review THAT file, and tests",
-            ldEdited.some((f) => f.label === NL("review1", { file: "a.ts" }) && f.command === "plan") &&
+            "LD a dev turn that edited one file offers to review THAT file in dev (0.0.251: review and fix), and tests",
+            ldEdited.some((f) => f.label === NL("review1", { file: "a.ts" }) && f.command === "dev" && /fix what you find/.test(f.prompt)) &&
                 ldEdited.some((f) => f.label === NL("tests") && f.command === "dev")
         );
         add("LD a plain answer adds no chips", sf({ agent: "plan", answer: "The cache lives in core.ts.", steps: [] }).length === 0);

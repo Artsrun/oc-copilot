@@ -69,6 +69,23 @@ export const modelLabel = (id: string, info: Record<string, ModelInfo> = cachedM
     return name && name !== id && name !== id.split("/").slice(1).join("/") ? `${name} · \`${id}\`` : `\`${id}\``;
 };
 
+/**
+ * Where to go after a rate limit on `current` (0.0.251): the pinned `model`, else a
+ * `fallbackModels` entry, else the catalog's first other model on the same provider
+ * (a gateway's next model). Never `current`; undefined when nothing else is known.
+ */
+export function modelAfterRateLimit(current: string | undefined, info: Record<string, ModelInfo> = cachedModelInfo()): string | undefined {
+    const settings = config();
+    const named = [settings.get<string>("model", ""), ...(settings.get<string[]>("fallbackModels", []) ?? [])]
+        .map((m) => (typeof m === "string" ? m.trim() : ""))
+        .filter((m) => m && m !== current);
+    if (named.length) {
+        return named[0];
+    }
+    const provider = current?.includes("/") ? current.slice(0, current.indexOf("/")) : "";
+    return provider ? Object.keys(info).find((id) => id !== current && id.startsWith(`${provider}/`)) : undefined;
+}
+
 const ID_LINE = /^[\w.@-]+\/\S+$/;
 
 // A model's `variants` is `{ name: providerOptions }` (provider.ts, 1.18.34);

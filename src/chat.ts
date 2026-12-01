@@ -93,6 +93,7 @@ export async function handleChat(
     // Control commands (./chat-commands): model-free, and never mistaken for a task.
     const answered = await handleControlCommand({
         control,
+        prompt,
         token,
         context,
         cwd,

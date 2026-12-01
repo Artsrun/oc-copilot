@@ -6,6 +6,7 @@ exports.createLeakGate = createLeakGate;
 exports.createEchoGate = createEchoGate;
 exports.stepsLine = stepsLine;
 exports.composeVisibleAnswer = composeVisibleAnswer;
+exports.turnFooter = turnFooter;
 exports.metricsLogLine = metricsLogLine;
 const core_1 = require("./core");
 const context_markers_1 = require("./context-markers");
@@ -306,6 +307,27 @@ function composeVisibleAnswer(prompt, raw, metrics) {
     }
     return "";
 }
+function turnFooter(metrics, contextLimit) {
+    const parts = [(0, core_1.secs)(metrics.totalMs)];
+    const out = metrics.tokens.output + metrics.tokens.reasoning;
+    const tools = metrics.steps.reduce((n, s) => n + (s.durationMs ?? 0), 0);
+    const modelMs = metrics.firstByteMs === undefined ? 0 : metrics.totalMs - metrics.firstByteMs - tools;
+    if (out > 0 && modelMs >= MIN_RATE_MS) {
+        parts.push(`${(out / (modelMs / 1000)).toFixed(1)} tok/s`);
+    }
+    if (metrics.firstByteMs !== undefined) {
+        parts.push(`TTFT ${(0, core_1.secs)(metrics.firstByteMs)}`);
+    }
+    const ctx = metrics.context ?? 0;
+    if (ctx > 0) {
+        parts.push(`ctx ${ctx >= 1000 ? `${(ctx / 1000).toFixed(1)}k` : ctx}` + (contextLimit && contextLimit > 0 ? ` (${Math.max(1, Math.round((100 * ctx) / contextLimit))}%)` : ""));
+    }
+    if (metrics.cost > 0) {
+        parts.push(`\\$${metrics.cost.toFixed(metrics.cost < 0.1 ? 4 : 2)}`);
+    }
+    return parts.join(" · ");
+}
+const MIN_RATE_MS = 200;
 function metricsLogLine(metrics) {
     const firstByte = metrics.firstByteMs === undefined ? "n/a" : `${metrics.firstByteMs} ms`;
     const t = metrics.tokens;
