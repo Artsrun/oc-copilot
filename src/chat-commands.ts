@@ -1,9 +1,9 @@
 import * as vscode from "vscode";
-import { config, formatBytes, logChannel, own, stamp, truncate, untilStop } from "./core";
+import { config, formatBytes, logChannel, own, secs, stamp, truncate, untilStop } from "./core";
 import { mark } from "./followups";
 import { resolveExecutable, runCapture } from "./proc";
-import { ensureServer, forgetDataFolderClash, isNotOpenCode1, knownServerBase, lastServeFailure, majorVersionNote } from "./net";
-import { api } from "./oc-api";
+import { ensureServer, forgetDataFolderClash, isNotOpenCode1, knownServerBase, lastServeFailure, majorVersionNote, plainError } from "./net";
+import { RevertedFile, api, serverMajor } from "./oc-api";
 import { abortServerRun, compactSession, sessionBusy } from "./runs";
 import { discoverOpenCodeEnv, openCodeConfigModel, summariseEnv } from "./env";
 import { planTimeout } from "./prompt";
@@ -28,6 +28,8 @@ import { worktreeLabel } from "./worktree";
 // the caller continues on to the real task.
 export interface ControlProps {
     control: string;
+    /** The message's text, a typed `/command` included (`/btw` reads its question from it). */
+    prompt?: string;
     token?: vscode.CancellationToken;
     context: vscode.ChatContext;
     cwd: string;
@@ -108,6 +110,11 @@ export async function handleControlCommand(p: ControlProps): Promise<vscode.Chat
             );
             return { metadata: { kind: "compact" } };
         }
+        case "btw":
+            return sideQuestion(p);
+        case "undo":
+        case "redo":
+            return undoRedo(p, p.control);
         case "new":
             await setActiveSession(p.cwd, { turns: 0 });
             refreshStatus(p.cwd);
@@ -296,3 +303,149 @@ export async function handleControlCommand(p: ControlProps): Promise<vscode.Chat
             return undefined;
     }
 }
+
+// ---------------------------------------------------------------------------
+// /btw, /undo, /redo (0.0.251): OpenCode 2's own routes, measured on 2.3.0 and 2.4.3
+// (scripts/probe-revert-btw.js). Neither is a turn: no metadata binds the chat to
+// anything new, so the next message continues the session as before.
+
+/** The server for a chat's session, or why there is none: said in chat, returned as undefined. */
+async function serverFor(p: ControlProps, what: string): Promise<string | undefined> {
+    let base: string | undefined;
+    let why: unknown;
+    try {
+        base = await ensureServer(p.cwd, (text) => p.response.progress(text));
+    } catch (error) {
+        why = error;
+    }
+    if (!base) {
+        p.response.markdown(isNotOpenCode1(why) ? `${mark("fail")} ${(why as Error).message}` : `${mark("fail")} The OpenCode server is not reachable, so \`${what}\` cannot run.`);
+        return undefined;
+    }
+    if (serverMajor(base) < 2) {
+        p.response.markdown(`${mark("fail")} \`${what}\` needs OpenCode 2: this chat's server is OpenCode ${serverMajor(base)}.`);
+        return undefined;
+    }
+    return base;
+}
+
+const failed = (p: ControlProps, what: string, error: unknown): void => {
+    const status = (error as { status?: unknown } | undefined)?.status;
+    const text = error instanceof Error ? error.message : String(error);
+    logChannel.appendLine(`[${stamp()}] ${what} failed: ${plainError(text)}`);
+    // 409: OpenCode's SessionBusyError (2.4.3), whichever route said it.
+    p.response.markdown(
+        status === 409 || /SessionBusy|is busy/i.test(text)
+            ? `${mark("warn")} \`${p.state.id}\` is still running. \`/stop\` it, or wait for it to finish, then \`${what}\` again.`
+            : `${mark("fail")} \`${what}\` failed: ${truncate(plainError(text), 200)}`
+    );
+};
+
+// "Generate transient text from the current session context without mutating session
+// history": no tools (a write asked for stayed absent), and it answers while the session
+// runs. Its cost counts toward the session in OpenCode; the bridge's books are turns only.
+async function sideQuestion(p: ControlProps): Promise<vscode.ChatResult> {
+    const question = (p.prompt ?? "").replace(/^\/btw\b\s*/i, "").trim();
+    if (!question) {
+        p.response.markdown("Ask after `/btw`: the answer comes from what this chat's session already holds, and nothing is added to it.");
+        return { metadata: { kind: "btw" } };
+    }
+    if (!p.state.id) {
+        p.response.markdown("This chat has no OpenCode session yet, so there is nothing for `/btw` to answer from. Ask it as a normal message.");
+        return { metadata: { kind: "btw" } };
+    }
+    const base = await serverFor(p, "/btw");
+    if (!base) {
+        return { metadata: { kind: "btw" } };
+    }
+    p.response.progress(`Side question to \`${p.state.id}\` — answered from its context, not added to it…`);
+    const started = Date.now();
+    try {
+        const work = api(base).sessionGenerate(p.cwd, p.state.id, question, SIDE_TIMEOUT_MS);
+        const answer = p.token ? await untilStop(work, p.token) : await work;
+        if (answer === undefined) {
+            logChannel.appendLine(`[${stamp()}] /btw: stopped while waiting`);
+            return { metadata: { kind: "btw", cancelled: true } };
+        }
+        const ms = Date.now() - started;
+        const t = answer.tokens;
+        logChannel.appendLine(`[${stamp()}] btw: ${p.state.id} answered in ${ms} ms · tokens in/out: ${t?.input ?? "?"}/${t?.output ?? "?"} · cost: $${answer.cost.toFixed(4)}`);
+        p.response.markdown(answer.text.trim() || "_OpenCode returned no text._");
+        p.response.markdown(
+            `\n\n> ${mark("step")} Side answer: not added to the session · ${secs(ms)}` +
+            (t?.output ? ` · ${t.output} tokens out` : "") +
+            (answer.cost > 0 ? ` · \\$${answer.cost.toFixed(answer.cost < 0.1 ? 4 : 2)}` : "")
+        );
+    } catch (error) {
+        failed(p, "/btw", error);
+    }
+    return { metadata: { kind: "btw" } };
+}
+const SIDE_TIMEOUT_MS = 180000;
+
+// The TUI's /undo and /redo over OpenCode 2's staged revert: a stage at a user message
+// takes that turn and every later one out, files included, and lists the files; a stage
+// at an older message moves the boundary back, at a newer one forward; clearing it puts
+// everything back; the next prompt makes it final (committed before the run, 2.4.3). A
+// running session answers 409. Copilot's chat still shows the undone turns: said once.
+async function undoRedo(p: ControlProps, what: "undo" | "redo"): Promise<vscode.ChatResult> {
+    const slash = `/${what}`;
+    if (!p.state.id) {
+        p.response.markdown(`Nothing to ${what} — this chat has no OpenCode session yet.`);
+        return { metadata: { kind: what } };
+    }
+    const base = await serverFor(p, slash);
+    if (!base) {
+        return { metadata: { kind: what } };
+    }
+    const id = p.state.id;
+    try {
+        if (await sessionBusy(base, id, p.cwd)) {
+            failed(p, slash, Object.assign(new Error("SessionBusy"), { status: 409 }));
+            return { metadata: { kind: what } };
+        }
+        const { revert, users } = await api(base).sessionRevertState(p.cwd, id, 5000);
+        const at = revert ? users.findIndex((u) => u.id === revert) : -1;
+        if (what === "undo") {
+            // Newest first: no revert → the newest message; one staged → the one before it.
+            const target = revert ? (at >= 0 ? users[at + 1] : undefined) : users[0];
+            if (!target) {
+                p.response.markdown(revert ? `Nothing more to undo in \`${id}\`: its first message is undone already. \`/redo\` puts it back.` : `Nothing to undo — \`${id}\` has no message yet.`);
+                return { metadata: { kind: revert ? "undo" : "idle" } };
+            }
+            const files = await api(base).sessionRevert(p.cwd, id, target.id, 15000);
+            logChannel.appendLine(`[${stamp()}] undo: ${id} back to before ${target.id}, files: ${files.map((f) => f.file).join(", ") || "none"}`);
+            p.response.markdown(
+                `${mark("ok")} Undid "${truncate(target.text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`` +
+                (revert ? " (and what was undone after it)" : "") +
+                `. ${filesLine(files)}\n\n` +
+                "Your next message continues from before it and makes this final; `/redo` puts it back. Copilot's chat above still shows it."
+            );
+            return { metadata: { kind: "undo" } };
+        }
+        if (!revert || at < 0) {
+            p.response.markdown(`Nothing to redo in \`${id}\`: nothing is undone${revert ? "" : ", or a message after `/undo` made it final"}.`);
+            return { metadata: { kind: "redo" } };
+        }
+        // One step forward: the boundary to the next newer message, or none at all.
+        const next = at > 0 ? users[at - 1] : undefined;
+        if (next) {
+            const files = await api(base).sessionRevert(p.cwd, id, next.id, 15000);
+            logChannel.appendLine(`[${stamp()}] redo: ${id} forward to before ${next.id}, still undone: ${files.map((f) => f.file).join(", ") || "none"}`);
+            p.response.markdown(`${mark("ok")} Put back "${truncate(users[at].text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`. Still undone after it: "${truncate(next.text.replace(/\s+/g, " ").trim(), 60)}" — \`/redo\` again for that.`);
+            return { metadata: { kind: "undo" } };
+        }
+        await api(base).sessionUnrevert(p.cwd, id, 15000);
+        logChannel.appendLine(`[${stamp()}] redo: ${id} revert cleared`);
+        p.response.markdown(`${mark("ok")} Put back "${truncate(users[at].text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`, files included. Nothing is undone now.`);
+        return { metadata: { kind: "redo" } };
+    } catch (error) {
+        failed(p, slash, error);
+        return { metadata: { kind: what } };
+    }
+}
+
+const filesLine = (files: readonly RevertedFile[]): string =>
+    files.length
+        ? `Files changed back: ${files.slice(0, 8).map((f) => `\`${f.file}\`${f.status ? ` (${f.status})` : ""}`).join(", ")}${files.length > 8 ? ` and ${files.length - 8} more` : ""}.`
+        : "No file changes.";

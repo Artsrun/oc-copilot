@@ -75,6 +75,11 @@ async function handleControlCommand(p) {
                 `. The next ${wt ? "`/worktree` " : ""}turn continues from OpenCode's summary.`);
             return { metadata: { kind: "compact" } };
         }
+        case "btw":
+            return sideQuestion(p);
+        case "undo":
+        case "redo":
+            return undoRedo(p, p.control);
         case "new":
             await (0, session_1.setActiveSession)(p.cwd, { turns: 0 });
             (0, session_1.refreshStatus)(p.cwd);
@@ -226,4 +231,124 @@ async function handleControlCommand(p) {
             return undefined;
     }
 }
+async function serverFor(p, what) {
+    let base;
+    let why;
+    try {
+        base = await (0, net_1.ensureServer)(p.cwd, (text) => p.response.progress(text));
+    }
+    catch (error) {
+        why = error;
+    }
+    if (!base) {
+        p.response.markdown((0, net_1.isNotOpenCode1)(why) ? `${(0, followups_1.mark)("fail")} ${why.message}` : `${(0, followups_1.mark)("fail")} The OpenCode server is not reachable, so \`${what}\` cannot run.`);
+        return undefined;
+    }
+    if ((0, oc_api_1.serverMajor)(base) < 2) {
+        p.response.markdown(`${(0, followups_1.mark)("fail")} \`${what}\` needs OpenCode 2: this chat's server is OpenCode ${(0, oc_api_1.serverMajor)(base)}.`);
+        return undefined;
+    }
+    return base;
+}
+const failed = (p, what, error) => {
+    const status = error?.status;
+    const text = error instanceof Error ? error.message : String(error);
+    core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] ${what} failed: ${(0, net_1.plainError)(text)}`);
+    p.response.markdown(status === 409 || /SessionBusy|is busy/i.test(text)
+        ? `${(0, followups_1.mark)("warn")} \`${p.state.id}\` is still running. \`/stop\` it, or wait for it to finish, then \`${what}\` again.`
+        : `${(0, followups_1.mark)("fail")} \`${what}\` failed: ${(0, core_1.truncate)((0, net_1.plainError)(text), 200)}`);
+};
+async function sideQuestion(p) {
+    const question = (p.prompt ?? "").replace(/^\/btw\b\s*/i, "").trim();
+    if (!question) {
+        p.response.markdown("Ask after `/btw`: the answer comes from what this chat's session already holds, and nothing is added to it.");
+        return { metadata: { kind: "btw" } };
+    }
+    if (!p.state.id) {
+        p.response.markdown("This chat has no OpenCode session yet, so there is nothing for `/btw` to answer from. Ask it as a normal message.");
+        return { metadata: { kind: "btw" } };
+    }
+    const base = await serverFor(p, "/btw");
+    if (!base) {
+        return { metadata: { kind: "btw" } };
+    }
+    p.response.progress(`Side question to \`${p.state.id}\` — answered from its context, not added to it…`);
+    const started = Date.now();
+    try {
+        const work = (0, oc_api_1.api)(base).sessionGenerate(p.cwd, p.state.id, question, SIDE_TIMEOUT_MS);
+        const answer = p.token ? await (0, core_1.untilStop)(work, p.token) : await work;
+        if (answer === undefined) {
+            core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] /btw: stopped while waiting`);
+            return { metadata: { kind: "btw", cancelled: true } };
+        }
+        const ms = Date.now() - started;
+        const t = answer.tokens;
+        core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] btw: ${p.state.id} answered in ${ms} ms · tokens in/out: ${t?.input ?? "?"}/${t?.output ?? "?"} · cost: $${answer.cost.toFixed(4)}`);
+        p.response.markdown(answer.text.trim() || "_OpenCode returned no text._");
+        p.response.markdown(`\n\n> ${(0, followups_1.mark)("step")} Side answer: not added to the session · ${(0, core_1.secs)(ms)}` +
+            (t?.output ? ` · ${t.output} tokens out` : "") +
+            (answer.cost > 0 ? ` · \\$${answer.cost.toFixed(answer.cost < 0.1 ? 4 : 2)}` : ""));
+    }
+    catch (error) {
+        failed(p, "/btw", error);
+    }
+    return { metadata: { kind: "btw" } };
+}
+const SIDE_TIMEOUT_MS = 180000;
+async function undoRedo(p, what) {
+    const slash = `/${what}`;
+    if (!p.state.id) {
+        p.response.markdown(`Nothing to ${what} — this chat has no OpenCode session yet.`);
+        return { metadata: { kind: what } };
+    }
+    const base = await serverFor(p, slash);
+    if (!base) {
+        return { metadata: { kind: what } };
+    }
+    const id = p.state.id;
+    try {
+        if (await (0, runs_1.sessionBusy)(base, id, p.cwd)) {
+            failed(p, slash, Object.assign(new Error("SessionBusy"), { status: 409 }));
+            return { metadata: { kind: what } };
+        }
+        const { revert, users } = await (0, oc_api_1.api)(base).sessionRevertState(p.cwd, id, 5000);
+        const at = revert ? users.findIndex((u) => u.id === revert) : -1;
+        if (what === "undo") {
+            const target = revert ? (at >= 0 ? users[at + 1] : undefined) : users[0];
+            if (!target) {
+                p.response.markdown(revert ? `Nothing more to undo in \`${id}\`: its first message is undone already. \`/redo\` puts it back.` : `Nothing to undo — \`${id}\` has no message yet.`);
+                return { metadata: { kind: revert ? "undo" : "idle" } };
+            }
+            const files = await (0, oc_api_1.api)(base).sessionRevert(p.cwd, id, target.id, 15000);
+            core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] undo: ${id} back to before ${target.id}, files: ${files.map((f) => f.file).join(", ") || "none"}`);
+            p.response.markdown(`${(0, followups_1.mark)("ok")} Undid "${(0, core_1.truncate)(target.text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`` +
+                (revert ? " (and what was undone after it)" : "") +
+                `. ${filesLine(files)}\n\n` +
+                "Your next message continues from before it and makes this final; `/redo` puts it back. Copilot's chat above still shows it.");
+            return { metadata: { kind: "undo" } };
+        }
+        if (!revert || at < 0) {
+            p.response.markdown(`Nothing to redo in \`${id}\`: nothing is undone${revert ? "" : ", or a message after `/undo` made it final"}.`);
+            return { metadata: { kind: "redo" } };
+        }
+        const next = at > 0 ? users[at - 1] : undefined;
+        if (next) {
+            const files = await (0, oc_api_1.api)(base).sessionRevert(p.cwd, id, next.id, 15000);
+            core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] redo: ${id} forward to before ${next.id}, still undone: ${files.map((f) => f.file).join(", ") || "none"}`);
+            p.response.markdown(`${(0, followups_1.mark)("ok")} Put back "${(0, core_1.truncate)(users[at].text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`. Still undone after it: "${(0, core_1.truncate)(next.text.replace(/\s+/g, " ").trim(), 60)}" — \`/redo\` again for that.`);
+            return { metadata: { kind: "undo" } };
+        }
+        await (0, oc_api_1.api)(base).sessionUnrevert(p.cwd, id, 15000);
+        core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] redo: ${id} revert cleared`);
+        p.response.markdown(`${(0, followups_1.mark)("ok")} Put back "${(0, core_1.truncate)(users[at].text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`, files included. Nothing is undone now.`);
+        return { metadata: { kind: "redo" } };
+    }
+    catch (error) {
+        failed(p, slash, error);
+        return { metadata: { kind: what } };
+    }
+}
+const filesLine = (files) => files.length
+    ? `Files changed back: ${files.slice(0, 8).map((f) => `\`${f.file}\`${f.status ? ` (${f.status})` : ""}`).join(", ")}${files.length > 8 ? ` and ${files.length - 8} more` : ""}.`
+    : "No file changes.";
 //# sourceMappingURL=chat-commands.js.map

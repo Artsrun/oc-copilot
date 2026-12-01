@@ -10,7 +10,7 @@
 //      a prompt's `[[probe:dropafter]]` queues its run, then drops the connection
 //                        before answering: delivered, and the POST failed (0.0.249)
 //      FAKE_OC2_SCRIPT_DIR  a prompt's `[[script:<name>]]` plays <dir>/<name>.json, read per
-//                        prompt: `{ paceMs, hold, fail, events: [{reasoning}|{tool, input, output}|{text}] }`
+//                        prompt: `{ paceMs, hold, fail, onlyModel, events: [{reasoning}|{tool, input, output}|{text}|{retry}] }`
 //                        inside the recorded text turn's envelope; `text` may be an array of
 //                        deltas; `hold` goes silent until the bridge interrupts (the recorded
 //                        interrupt's end follows); `fail: {type, message}` ends the run failed
@@ -19,6 +19,10 @@
 //      FAKE_OC2_AGENT_MODEL  `provider/id`: the plan agent's own model
 //      FAKE_OC2_DEFAULT  "none" answers null at /model/default, "gone" 404s
 //      FAKE_OC2_BOOT_DELAY_MS  wait this long before listening
+//      FAKE_OC2_TMP      the scratch folder /info names (`paths.tmp`; default /tmp)
+//      a scripted event `{retry: {attempt, message}}` is 2.2.0+'s provider backoff frame
+//      a prompt's `[[edits:a.js,b.js]]` names the files its turn "changed": a staged
+//                        revert (/undo, 0.0.251) at or before it lists them, as 2.4.3 does
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -115,6 +119,12 @@ module.exports = (argv) => {
         }
         turns.delete(sid);
     };
+    // A script with `onlyModel` plays only for a session on that model: another model
+    // (a handoff's) gets the plain text turn, as a different provider would answer.
+    const scriptFor = (name, session) => {
+        const spec = JSON.parse(fs.readFileSync(path.join(process.env.FAKE_OC2_SCRIPT_DIR || ".", `${name}.json`), "utf8"));
+        return !spec.onlyModel || session.model?.id === spec.onlyModel;
+    };
     // A scripted turn (`[[script:<name>]]`): the recorded text turn's envelope around the
     // events the suite wrote, each a frame of OpenCode 2's own shape (wire-v2.json).
     const scripted = (name) => {
@@ -140,6 +150,9 @@ module.exports = (argv) => {
                 const deltas = [].concat(e.text);
                 body.push(frame("session.text.started", { ordinal }), ...deltas.map((delta) => frame("session.text.delta", { ordinal, delta })), frame("session.text.ended", { ordinal, text: deltas.join("") }));
                 ordinal += 1;
+            } else if (e.retry) {
+                close();
+                body.push(frame("session.retry.scheduled", { attempt: e.retry.attempt, at: Date.now() + 2000, error: { type: "provider.rate-limit", message: e.retry.message ?? "Rate limit reached" } }));
             } else if (e.tool) {
                 close();
                 const id = `call_s${i}`;
@@ -176,7 +189,7 @@ module.exports = (argv) => {
             }
             if (!authed) return send(401, { _tag: "UnauthorizedError", message: "Authentication required" });
             const p = u.pathname.slice(4);
-            if (p === "/info") return send(200, { version: VERSION, pid: process.pid, urls: [`http://127.0.0.1:${port}`], paths: { tmp: "/tmp" } });
+            if (p === "/info") return send(200, { version: VERSION, pid: process.pid, urls: [`http://127.0.0.1:${port}`], paths: { tmp: process.env.FAKE_OC2_TMP || "/tmp" } });
             if (p === "/event") {
                 res.writeHead(200, { "content-type": "text/event-stream" });
                 res.write(`data: ${JSON.stringify({ id: "evt_fake", type: "server.connected", data: {} })}\n\n`);
@@ -210,7 +223,8 @@ module.exports = (argv) => {
             if (!s) return send(404, { _tag: "SessionNotFoundError" });
             if (!tail && req.method === "GET") return send(200, { data: s });
             if (!tail && req.method === "PATCH") {
-                if (json?.permissions) s.permissions = [...s.permissions, ...json.permissions];
+                // 2.x REPLACES a session's rules (2.4.3, scripts/probe-revert-btw.js); 1.x appended.
+                if (json?.permissions) s.permissions = [...json.permissions];
                 // A metadata PATCH replaces the whole object (both versions measured: the title went).
                 if (json && "metadata" in json) s.metadata = json.metadata ?? {};
                 if (ARCHIVES && json && "archived" in json) {
@@ -226,8 +240,35 @@ module.exports = (argv) => {
                 s.model = { ...json?.model, variant: json?.model?.variant ?? "default" };
                 return send(204);
             }
-            if (tail === "/message") return send(200, { data: [] });
+            // User messages, newest first (2.4.3's list), each with the files its turn "changed".
+            if (tail === "/message") return send(200, { data: [...(s.messages ?? [])].reverse().map(({ id, text, time }) => ({ id, type: "user", text, time })) });
+            // 2.4.3: text from the session's context, history untouched, answered while it runs.
+            if (tail === "/generate" && req.method === "POST") {
+                s.generated = (s.generated ?? 0) + 1;
+                const say = String(json?.prompt ?? "").match(/\[\[say:([^\]]+)\]\]/)?.[1];
+                return send(200, { data: { text: say ?? "A side answer from the session.", tokens: { input: 120, output: 9, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0.0012 } });
+            }
+            if (tail === "/revert/stage" && req.method === "POST") {
+                if (turns.has(sid)) return send(409, { _tag: "SessionBusyError", sessionID: sid, message: `Session is busy: ${sid}` });
+                const list = s.messages ?? [];
+                const at = list.findIndex((m) => m.id === json?.messageID);
+                if (at < 0) return send(404, { _tag: "MessageNotFoundError" });
+                s.revert = { messageID: json.messageID, files: list.slice(at).flatMap((m) => m.files).map((file) => ({ file, patch: "", additions: 0, deletions: 1, status: "modified" })) };
+                return send(200, { data: s.revert });
+            }
+            if (tail === "/revert" && req.method === "DELETE") {
+                if (turns.has(sid)) return send(409, { _tag: "SessionBusyError", sessionID: sid, message: `Session is busy: ${sid}` });
+                delete s.revert;
+                return send(204);
+            }
             if (tail === "/prompt") {
+                // A prompt after a stage makes it final first (2.4.3: revert.committed, then the run).
+                if (s.revert) {
+                    s.messages = (s.messages ?? []).slice(0, (s.messages ?? []).findIndex((m) => m.id === s.revert.messageID));
+                    delete s.revert;
+                }
+                const edits = String(json?.text ?? "").match(/\[\[edits:([^\]]+)\]\]/)?.[1];
+                s.messages = [...(s.messages ?? []), { id: `msg_fakeUser${String((s.messages ?? []).length + 1).padStart(4, "0")}${sid.slice(-6)}`, text: String(json?.text ?? ""), time: { created: Date.now() }, files: edits ? edits.split(",") : [] }];
                 const kind = kindOf(String(json?.text ?? ""));
                 // 2.0.18 on a project with instruction files (live, 2026-10-29): the run fails before the prompt is delivered.
                 const turn = kind === "initfail"
@@ -235,7 +276,7 @@ module.exports = (argv) => {
                         id: `evt_initfail${i}`, created: Date.now(), type,
                         data: { sessionID: "ses_ROOT", ...(type === "session.inbox.enqueued" ? { inboxID: "msg_initfail" } : {}), ...(type === "session.execution.failed" ? { error: { type: "instructions.unavailable", message: "Instruction initialization blocked by unavailable sources: core/instructions" } } : {}) }
                     })) }
-                    : /\[\[script:[\w-]+\]\]/.test(String(json?.text ?? ""))
+                    : /\[\[script:[\w-]+\]\]/.test(String(json?.text ?? "")) && scriptFor(String(json.text).match(/\[\[script:([\w-]+)\]\]/)[1], s)
                         ? scripted(String(json.text).match(/\[\[script:([\w-]+)\]\]/)[1])
                         : wire.turns[kind];
                 // `[[say:<text>]]` (0.0.243): the recorded answer says <text> instead.

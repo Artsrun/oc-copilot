@@ -5,7 +5,7 @@ import { delay, logChannel, stamp, truncate } from "./core";
 import { mark } from "./followups";
 import { connectSse, ensureServer, markPromptSent, sessionIdFromEvent } from "./net";
 import { api } from "./oc-api";
-import { RunMetrics, RunOptions, StepRecord, TokenUsage, contextOf } from "./metrics";
+import { RATE_LIMITED, RunMetrics, RunOptions, StepRecord, TokenUsage, contextOf } from "./metrics";
 import { watchFamily } from "./asks";
 import { EmitCursor, addSubagents, applyPartDelta, applyServerPart, blankMetrics, noteModel, notePartKind, partDeltaOf, providerRetryOf } from "./run-steps";
 import { abortChildren, applyTurnPermission, assertReadOnly, noteTurnPermission, serverEnforcement, sessionPath, sessionRules } from "./server-session";
@@ -58,6 +58,13 @@ async function runServer(options: RunOptions, run: RunTrace): Promise<RunMetrics
     // Part id → type, for the deltas that name only the id.
     const partKinds = new Map<string, string>();
     let lastRetry = -1;
+    // The run given up for a reason found in its events (a rate limit to hand off),
+    // raced beside the prompt as the idle watchdog is.
+    let giveUp: (error: Error) => void = () => undefined;
+    const givenUp = new Promise<never>((_, reject) => {
+        giveUp = reject;
+    });
+    givenUp.catch(() => undefined);
     // Set while the bridge aborts its own run: the MessageAbortedError that
     // follows is ours, not OpenCode's error to show.
     let aborting = false;
@@ -133,6 +140,15 @@ async function runServer(options: RunOptions, run: RunTrace): Promise<RunMetrics
                 if (retry.attempt !== lastRetry) {
                     lastRetry = retry.attempt;
                     logChannel.appendLine(`[${stamp()}] ${mark("quiet")} provider retry ${retry.attempt}: ${retry.message || "no reason given"}`);
+                    if (RATE_LIMITED.test(retry.message)) {
+                        metrics.rateLimits = (metrics.rateLimits ?? 0) + 1;
+                        // Another model is left: waiting out a rate limit costs minutes (5 retries,
+                        // 100 s in Jan's 2026-11-30 log), the handoff seconds.
+                        const at = options.rateLimitHandoffAt;
+                        if (at && metrics.rateLimits >= at) {
+                            giveUp(Object.assign(new Error(`rate-limited ${metrics.rateLimits} times`), { code: "ERATELIMIT_BRIDGE" }));
+                        }
+                    }
                 }
                 options.onRetry?.(retry);
                 return;
@@ -220,17 +236,22 @@ async function runServer(options: RunOptions, run: RunTrace): Promise<RunMetrics
                 }, 1000);
                 idleTimer.unref?.();
             });
-            resp = await Promise.race([pending, watchdog]);
+            resp = await Promise.race([pending, watchdog, givenUp]);
         } else {
-            resp = await pending;
+            resp = await Promise.race([pending, givenUp]);
         }
     } catch (error) {
         const code = (error as { code?: string }).code;
-        if (code === "ETIMEDOUT_BRIDGE" || code === "ECANCELLED_BRIDGE") {
-            metrics.timedOut = code === "ETIMEDOUT_BRIDGE";
+        if (code === "ETIMEDOUT_BRIDGE" || code === "ECANCELLED_BRIDGE" || code === "ERATELIMIT_BRIDGE") {
+            // A rate limit handed off is a stall to the attempt loop: timed out, the next model.
+            metrics.timedOut = code !== "ECANCELLED_BRIDGE";
             if (idleFired) {
                 metrics.idleTimeout = true;
                 logChannel.appendLine(`[${stamp()}] ${mark("quiet")} ${(error as Error).message} — aborting the server run`);
+            }
+            if (code === "ERATELIMIT_BRIDGE") {
+                metrics.rateLimited = true;
+                logChannel.appendLine(`[${stamp()}] ${mark("quiet")} ${(error as Error).message} — aborting the server run for the next model`);
             }
             // Bounded, and not awaited after Stop (the host allows one second).
             aborting = true;

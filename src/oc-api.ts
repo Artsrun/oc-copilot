@@ -5,7 +5,7 @@
 // another API under `/api` (Basic auth, `location`, `{action, resource,
 // effect}` rules; measured on 2.0.29 and 2.0.32, REFS), driven only when
 // `opencode2` is on (the default) and only on the server this window started (net.ts).
-import { Cancel, delay, logChannel, stamp } from "./core";
+import { Cancel, delay, logChannel, stamp, truncate } from "./core";
 import { toV1Rules, toV2Rules } from "./enforce";
 import { connectSse, currentServerGeneration, httpGetJson, httpPostJson, httpRequestJson, markPromptSent, serverAuth, serverVersion, withDirectory } from "./net";
 import { traceHeader } from "./trace";
@@ -60,7 +60,36 @@ export interface ServerApi {
     /** `legacy`: pre-1.1's `permission.updated`, answered at the session's own route. */
     permissionReply(cwd: string, sessionId: string, askId: string, legacy: boolean, body: Record<string, unknown>, timeoutMs: number): Promise<unknown>;
     questionReply(cwd: string, askId: string, body: Record<string, unknown>, timeoutMs: number): Promise<unknown>;
+    /** `/btw`: an answer from the session's context, its history untouched (2.x `…/generate`). */
+    sessionGenerate(cwd: string, id: string, prompt: string, timeoutMs: number): Promise<SideAnswer>;
+    /** `/undo`'s reading: the staged revert's message and the user messages, newest first. */
+    sessionRevertState(cwd: string, id: string, timeoutMs: number): Promise<RevertState>;
+    /** `/undo`: stage a revert at `messageID`, files included; what it changed back. */
+    sessionRevert(cwd: string, id: string, messageID: string, timeoutMs: number): Promise<RevertedFile[]>;
+    /** `/redo`: clear the staged revert, files back. */
+    sessionUnrevert(cwd: string, id: string, timeoutMs: number): Promise<unknown>;
 }
+
+export interface SideAnswer {
+    text: string;
+    tokens?: { input?: number; output?: number };
+    cost: number;
+}
+export interface RevertState {
+    /** The user message the staged revert starts at; undefined: none staged. */
+    revert?: string;
+    users: Array<{ id: string; text: string }>;
+}
+export interface RevertedFile {
+    file: string;
+    status?: string;
+}
+
+// /btw, /undo and /redo use OpenCode 2's routes (2.4.3 measured, scripts/probe-revert-btw.js).
+const needsTwo = (what: string) => (): Promise<never> =>
+    Promise.reject(Object.assign(new Error(`${what} needs OpenCode 2: this server is OpenCode 1`), { code: "ENEEDSOPENCODE2" }));
+/** A message id goes in a body, never a URL; still, only OpenCode's own shape. */
+const MESSAGE_ID = /^msg_[A-Za-z0-9]{1,64}$/;
 
 // 1.x: `?directory=` on every scoped call (withDirectory).
 const v1 = (base: string): ServerApi => {
@@ -88,7 +117,11 @@ const v1 = (base: string): ServerApi => {
         sessionSummarize: (cwd, id, body, timeoutMs) => httpPostJson(at(sessionPath(id, "summarize"), cwd), body, timeoutMs),
         permissionReply: (cwd, sessionId, askId, legacy, body, timeoutMs) =>
             httpRequestJson("POST", at(legacy ? sessionPath(sessionId, `permissions/${safeSessionId(askId)}`) : `/permission/${safeSessionId(askId)}/reply`, cwd), body, timeoutMs),
-        questionReply: (cwd, askId, body, timeoutMs) => httpRequestJson("POST", at(`/question/${safeSessionId(askId)}/reply`, cwd), body, timeoutMs)
+        questionReply: (cwd, askId, body, timeoutMs) => httpRequestJson("POST", at(`/question/${safeSessionId(askId)}/reply`, cwd), body, timeoutMs),
+        sessionGenerate: needsTwo("/btw"),
+        sessionRevertState: needsTwo("/undo"),
+        sessionRevert: needsTwo("/undo"),
+        sessionUnrevert: needsTwo("/redo")
     };
 };
 
@@ -414,7 +447,46 @@ const v2 = (base: string): ServerApi => {
                 ...(typeof body.message === "string" ? { message: body.message } : {})
             }, timeoutMs),
         // Sessions the bridge creates deny the question tool on both majors.
-        questionReply: () => Promise.reject(new Error("OpenCode 2 questions are not answered by the bridge"))
+        questionReply: () => Promise.reject(new Error("OpenCode 2 questions are not answered by the bridge")),
+        // "Generate transient text from the current session context without mutating
+        // session history" (2.4.3's route description); it offers no tools (a write it was
+        // asked for stayed absent) and answers while the session runs.
+        sessionGenerate: async (cwd, id, prompt, timeoutMs) => {
+            const d = data<{ text?: unknown; tokens?: { input?: unknown; output?: unknown }; cost?: unknown }>(
+                await send("POST", url(`/session/${safeSessionId(id)}/generate`), { prompt }, timeoutMs)
+            );
+            const n = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+            return {
+                text: typeof d?.text === "string" ? d.text : "",
+                ...(d?.tokens ? { tokens: { input: n(d.tokens.input), output: n(d.tokens.output) } } : {}),
+                cost: n(d?.cost) ?? 0
+            };
+        },
+        // A staged revert keeps its messages listed (8 → 8) and names its start in the
+        // session's `revert` (2.4.3); the list is newest first.
+        sessionRevertState: async (cwd, id, timeoutMs) => {
+            const session = data<{ revert?: { messageID?: unknown } }>(await get(url(`/session/${safeSessionId(id)}`), timeoutMs));
+            const list = data<Array<{ id?: unknown; type?: unknown; text?: unknown }>>(await get(url(`/session/${safeSessionId(id)}/message`, { limit: 200 }), timeoutMs));
+            return {
+                ...(typeof session?.revert?.messageID === "string" ? { revert: session.revert.messageID } : {}),
+                users: (Array.isArray(list) ? list : [])
+                    .filter((m) => m?.type === "user" && typeof m.id === "string" && MESSAGE_ID.test(m.id))
+                    .map((m) => ({ id: String(m.id), text: String(m.text ?? "") }))
+            };
+        },
+        // 409 while the session runs; a later prompt commits the revert first (2.4.3).
+        sessionRevert: async (cwd, id, messageID, timeoutMs) => {
+            if (!MESSAGE_ID.test(messageID)) {
+                throw new Error(`not an OpenCode message id: ${truncate(messageID, 40)}`);
+            }
+            const d = data<{ files?: Array<{ file?: unknown; status?: unknown }> }>(
+                await send("POST", url(`/session/${safeSessionId(id)}/revert/stage`), { messageID, files: true }, timeoutMs)
+            );
+            return (Array.isArray(d?.files) ? d.files : [])
+                .filter((f) => typeof f?.file === "string")
+                .map((f) => ({ file: String(f.file), ...(typeof f.status === "string" ? { status: f.status } : {}) }));
+        },
+        sessionUnrevert: (cwd, id, timeoutMs) => send("DELETE", url(`/session/${safeSessionId(id)}/revert`), undefined, timeoutMs)
     };
 };
 

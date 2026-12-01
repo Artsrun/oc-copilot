@@ -246,6 +246,11 @@ export const TESTED_OPENCODE2 = { min: "2.0.18", max: "2.3.2" } as const;
 const serverVersions = new Map<string, string>();
 /** The version `base` named at `/global/health`, if it named one. */
 export const serverVersion = (base: string): string | undefined => serverVersions.get(base);
+// OpenCode 2's own scratch folder (`GET /api/info` → `paths.tmp`: `/tmp/opencode` on
+// 2.4.3, Linux): where a tool's truncated output goes, read back from outside the folder.
+const serverTmpDirs = new Map<string, string>();
+/** The scratch folder the OpenCode 2 server at `base` named, if it did. */
+export const serverTmpDir = (base: string): string | undefined => serverTmpDirs.get(base);
 const versionsNoted = new Set<string>();
 
 const semver = (v: string): number[] | undefined => {
@@ -629,11 +634,14 @@ async function ensureServerOnce(cwd?: string, onSlowStart?: (text: string) => vo
             if (page && servePassword && serveAlive() && base === `http://${host}:${servePort}` && openCode2Allowed() && executableMajor(executable) === 2) {
                 const auth = { authorization: "Basic " + Buffer.from(`opencode:${servePassword}`).toString("base64") };
                 try {
-                    const info = await httpGetJson<{ version?: unknown }>(`${base}/api/info`, timeoutMs, auth);
+                    const info = await httpGetJson<{ version?: unknown; paths?: { tmp?: unknown } }>(`${base}/api/info`, timeoutMs, auth);
                     const version = typeof info.version === "string" ? info.version.trim() : "";
                     if (Number(version.match(/^v?(\d+)\./)?.[1] ?? 0) >= 2) {
                         serverVersions.set(base, version);
                         serverAuths.set(base, auth);
+                        if (typeof info.paths?.tmp === "string" && info.paths.tmp.trim()) {
+                            serverTmpDirs.set(base, info.paths.tmp.trim());
+                        }
                         return { healthy: true, version };
                     }
                 } catch {

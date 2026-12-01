@@ -3,7 +3,7 @@
 // subagent sessions under it), creation, its model, and compaction. Below the
 // two runners; imports no runner.
 import { config, delay, logChannel, stamp, truncate } from "./core";
-import { ensureServer } from "./net";
+import { ensureServer, serverTmpDir } from "./net";
 import { api, safeSessionId, serverMajor, sessionPath, sessionRoot } from "./oc-api";
 import { ReadOnlyEnforcement, RunMetrics } from "./metrics";
 import { PermissionRule, isPermissionRule, listAgents } from "./agents";
@@ -146,10 +146,27 @@ export function assertReadOnly(evidence: ReadOnlyEnforcement | undefined): void 
     );
 }
 
+// A /dev turn's own scratch reads (0.0.251). OpenCode 2 keeps a tool's truncated
+// output in its scratch folder and reads it back from outside the project: every
+// read is an `external_directory` ask, which a /dev turn approves once each (~20 in
+// one turn of Jan's 2.3.0 log). A session rule ends them for this session only
+// (2.4.3, scripts/probe-revert-btw.js): a new session still asks, and nothing is
+// saved, where a reply of `always` saved a project-wide permission. Only a folder
+// the server named as its own (`…/opencode`), never a bare system temp; read-only
+// turns keep refusing (their PATCH replaces the session's rules on 2.x).
+export function scratchRules(base: string | undefined): Array<{ permission: string; action: string; pattern: string }> {
+    const dir = (base ? serverTmpDir(base) : undefined)?.replace(/[\\/]+$/, "");
+    if (!dir || !/[\\/]opencode$/i.test(dir)) {
+        return [];
+    }
+    return [...new Set([`${dir.replace(/\\/g, "/")}/*`, `${dir}/*`])].map((pattern) => ({ permission: "external_directory", action: "allow", pattern }));
+}
+
 /** The rules a read-only (or dev) session on `base` gets now. */
 export async function sessionRules(base: string, cwd: string, readOnly: boolean): Promise<Array<{ permission: string; action: string; pattern: string }>> {
     if (!readOnly) {
-        return HEADLESS_PERMISSION;
+        const scratch = scratchRules(base);
+        return scratch.length ? [...HEADLESS_PERMISSION, ...scratch] : HEADLESS_PERMISSION;
     }
     const reach = await readOnlyReach(base, cwd);
     if (config().get<boolean>("enforceReadOnly", true)) {

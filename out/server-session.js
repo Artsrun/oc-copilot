@@ -5,6 +5,7 @@ exports.turnPermission = turnPermission;
 exports.readOnlyReach = readOnlyReach;
 exports.readOnlyEvidence = readOnlyEvidence;
 exports.assertReadOnly = assertReadOnly;
+exports.scratchRules = scratchRules;
 exports.sessionRules = sessionRules;
 exports.applyTurnPermission = applyTurnPermission;
 exports.noteTurnPermission = noteTurnPermission;
@@ -101,9 +102,17 @@ function assertReadOnly(evidence) {
         `Such keys under \`agent.${evidence.agent}.permission\` (\`opencode.json\`, or \`.opencode/agents/${evidence.agent}.md\`, in the project or your global config) ` +
         "outlast the bridge's rules. Remove them, or ask with `/dev`; `enforceReadOnly: false` turns read-only by permission off."), { code: "ETURNPERMISSION" });
 }
+function scratchRules(base) {
+    const dir = (base ? (0, net_1.serverTmpDir)(base) : undefined)?.replace(/[\\/]+$/, "");
+    if (!dir || !/[\\/]opencode$/i.test(dir)) {
+        return [];
+    }
+    return [...new Set([`${dir.replace(/\\/g, "/")}/*`, `${dir}/*`])].map((pattern) => ({ permission: "external_directory", action: "allow", pattern }));
+}
 async function sessionRules(base, cwd, readOnly) {
     if (!readOnly) {
-        return exports.HEADLESS_PERMISSION;
+        const scratch = scratchRules(base);
+        return scratch.length ? [...exports.HEADLESS_PERMISSION, ...scratch] : exports.HEADLESS_PERMISSION;
     }
     const reach = await readOnlyReach(base, cwd);
     if ((0, core_1.config)().get("enforceReadOnly", true)) {

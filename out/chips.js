@@ -93,6 +93,7 @@ function resetChipBackoff() {
     offeredStore.clear();
     void host_1.extensionContext?.globalState?.update(BACKOFF_KEY, undefined);
 }
+const PROMPT_CONTINUE = (0, followups_1.prompt)("CONTINUE");
 const stripKind = (text) => text.replace(/^\/(?:dev|plan)\b\s*/i, "");
 const UNREACHABLE = /ENOENT|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|not found on PATH|could not be started|unreachable|socket hang up|fetch failed|not OpenCode 1|not confirmed as OpenCode 1/i;
 const MODEL_TROUBLE = /rate[ _-]?limit|too many requests|\b429\b|\bquota\b|insufficient[ _](?:quota|credits?|funds|balance)|credit balance|billing|overloaded|\bmodel\b[^.\n]{0,40}\bnot (?:found|supported|available)|unknown model|no such model|ModelNotFound|unauthori[sz]ed|\b401\b|invalid[ _-]?(?:api[ _-]?)?key|api[ _-]?key|ProviderAuth|authentication failed/i;
@@ -105,7 +106,11 @@ function outcomeOf(metadata) {
         case "stop":
         case "worktree":
         case "compact":
+        case "btw":
+        case "redo":
             return "silent";
+        case "undo":
+            return "undone";
         case "clarify":
             return "clarify";
         case "parallel":
@@ -149,6 +154,11 @@ function followupsFor(metadata) {
     const outcome = outcomeOf(metadata);
     const kind = metadata.agent === "dev" || metadata.kind === "dev" ? "dev" : "plan";
     const own = typeof metadata.prompt === "string" ? metadata.prompt : undefined;
+    const switchTo = typeof metadata.switchModel === "string" && /^[\w.@-]+\/\S+$/.test(metadata.switchModel) ? metadata.switchModel : "";
+    const switched = (list) => {
+        const chip = switchTo ? (0, followups_1.chipOf)("SWITCH_MODEL", kind, `model:${switchTo} ${PROMPT_CONTINUE}`) : undefined;
+        return chip ? [{ ...chip, label: `${chip.label} ${switchTo.split("/").pop()}` }, ...list].slice(0, 3) : list;
+    };
     const chips = (keys, text = {}) => keys.flatMap((k) => {
         const chip = (0, followups_1.chipOf)(k, kind, text[k]);
         if (!chip) {
@@ -168,13 +178,15 @@ function followupsFor(metadata) {
         case "failedEarly":
         case "cancelledEarly": {
             const again = own ? stripKind(own) : "";
-            return chips(followups_1.CASES[outcome], again ? { RETRY: again } : {}).map((chip) => {
+            return switched(chips(followups_1.CASES[outcome], again ? { RETRY: again } : {}).map((chip) => {
                 if (metadata.kind === "parallel" && chip.command === kind && chip.prompt === again) {
                     chip.command = "parallel";
                 }
                 return chip;
-            });
+            }));
         }
+        case "cancelled":
+            return switched(chips(followups_1.CASES.cancelled));
         case "failedStuck": {
             const tool = typeof metadata.stuckTool === "string" && metadata.stuckTool ? metadata.stuckTool : "tool";
             return chips(followups_1.CASES.failedStuck, { SKIP_STUCK: (0, followups_1.fillPrompt)("SKIP_STUCK", { tool }) });

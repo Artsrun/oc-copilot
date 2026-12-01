@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PREWARM_DELAY_MS = exports.currentServerGeneration = exports.lastServeFailure = exports.forgetDataFolderClashes = exports.forgetDataFolderClash = exports.isDataFolderClash = exports.plainError = exports.promptSentTo = exports.isNotOpenCode1 = exports.openCode1Refusal = exports.isIdentityUnknown = exports.serverVersion = exports.TESTED_OPENCODE2 = exports.TESTED_OPENCODE = exports.openCode2Allowed = exports.serverAuth = void 0;
+exports.PREWARM_DELAY_MS = exports.currentServerGeneration = exports.lastServeFailure = exports.forgetDataFolderClashes = exports.forgetDataFolderClash = exports.isDataFolderClash = exports.plainError = exports.promptSentTo = exports.isNotOpenCode1 = exports.openCode1Refusal = exports.isIdentityUnknown = exports.serverTmpDir = exports.serverVersion = exports.TESTED_OPENCODE2 = exports.TESTED_OPENCODE = exports.openCode2Allowed = exports.serverAuth = void 0;
 exports.withDirectory = withDirectory;
 exports.httpRequestJson = httpRequestJson;
 exports.httpGetJson = httpGetJson;
@@ -203,6 +203,9 @@ exports.TESTED_OPENCODE2 = { min: "2.0.18", max: "2.3.2" };
 const serverVersions = new Map();
 const serverVersion = (base) => serverVersions.get(base);
 exports.serverVersion = serverVersion;
+const serverTmpDirs = new Map();
+const serverTmpDir = (base) => serverTmpDirs.get(base);
+exports.serverTmpDir = serverTmpDir;
 const versionsNoted = new Set();
 const semver = (v) => {
     const m = v.match(/^v?(\d+)\.(\d+)\.(\d+)/);
@@ -494,6 +497,9 @@ async function ensureServerOnce(cwd, onSlowStart) {
                     if (Number(version.match(/^v?(\d+)\./)?.[1] ?? 0) >= 2) {
                         serverVersions.set(base, version);
                         serverAuths.set(base, auth);
+                        if (typeof info.paths?.tmp === "string" && info.paths.tmp.trim()) {
+                            serverTmpDirs.set(base, info.paths.tmp.trim());
+                        }
                         return { healthy: true, version };
                     }
                 }

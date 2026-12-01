@@ -6,8 +6,8 @@ import * as vscode from "vscode";
 import { logChannel, own, secs, Settings, stamp, truncate, untilStop } from "./core";
 import { setStatus } from "./host";
 import { mark, prompt as promptText } from "./followups";
-import { ChatKind, RunMetrics, RunOptions, StepRecord, finalizeStepStatuses, toolOutputBytes } from "./metrics";
-import { composeVisibleAnswer, createEchoGate, createLeakGate, isPromptEcho, metricsLogLine, scrubLeakedContext } from "./format";
+import { ChatKind, RATE_LIMITED, RunMetrics, RunOptions, StepRecord, finalizeStepStatuses, toolOutputBytes } from "./metrics";
+import { composeVisibleAnswer, createEchoGate, createLeakGate, isPromptEcho, metricsLogLine, scrubLeakedContext, turnFooter } from "./format";
 import { createFileLinker, emitAnswerParts, emitReferences, stepUris } from "./context";
 import { dataFolderRefusal, isDataFolderClash, isIdentityUnknown, isNotOpenCode1, openCode1Deprecation, openCode1Refusal, plainError, promptSentTo, versionNotice, warmServer } from "./net";
 import { isTurnPermissionError } from "./server-session";
@@ -29,7 +29,7 @@ import {
     safeSessionId,
     sessionBusy
 } from "./runs";
-import { cachedModelInfo, higherEffort } from "./models";
+import { cachedModelInfo, higherEffort, modelAfterRateLimit } from "./models";
 import { Heartbeat, rememberFollowups, startHeartbeat, suggestFollowups, thoughtLine } from "./chat-boot";
 
 /** What the route and the gates decided: the turn reads nothing from the request again. */
@@ -245,10 +245,15 @@ async function prepareRun(t: Turn, live: Live): Promise<Ready | Stopped> {
     return { sessionId, guardBase, agent };
 }
 
+// A rate limit hands off to the chain's next model at this many retries (0.0.251).
+const RATE_LIMIT_HANDOFF_AT = 2;
+/** `gateway/openrouter/openai/gpt-6.2-sol` → `gpt-6.2-sol`: a model as a line names it. */
+const shortModel = (id: string): string => id.split("/").pop() || id;
+
 // The attempts: one per model in the chain, a handoff only on a model stall,
 // and the ladder under each one (stale session, dead server, dead attach).
 async function runAttempts(t: Turn, live: Live, ready: Ready): Promise<Outcome> {
-    const { response, token, settings, cwd, isBuild, task, taskForModel, executable, pure, useServer, timeoutMs, idleTimeoutMs, chain, variantFor } = t;
+    const { response, token, settings, cwd, isBuild, task, taskForModel, executable, pure, useServer, timeoutMs, idleTimeoutMs, chain, variantFor, state } = t;
     const { beat, linker, attachUrl, opening } = live;
     const { guardBase } = ready;
     let { sessionId, agent } = ready;
@@ -315,9 +320,10 @@ async function runAttempts(t: Turn, live: Live, ready: Ready): Promise<Outcome> 
         if (handingOff) {
             emitAnswerParts(response, linker.flush());
             const label = attemptModel ?? "OpenCode default";
-            beat.phase(`Timed out — handing off to ${label}`);
+            const rateLimited = Boolean(metrics?.rateLimited);
+            beat.phase(`${rateLimited ? "Rate-limited" : "Timed out"} — handing off to ${label}`);
             logChannel.appendLine(
-                `[${stamp()}] handoff → ${label}` + (sessionId ? ` (session ${sessionId})` : "")
+                `[${stamp()}] handoff → ${label}` + (rateLimited ? " (rate limit)" : "") + (sessionId ? ` (session ${sessionId})` : "")
             );
         }
 
@@ -379,12 +385,17 @@ async function runAttempts(t: Turn, live: Live, ready: Ready): Promise<Outcome> 
             },
             onRetry: (r) => {
                 retrying = true;
+                // No model left to hand off to: the way out is said on the line itself.
+                const way = !runOpts.rateLimitHandoffAt && RATE_LIMITED.test(r.message) ? modelAfterRateLimit(attemptModel ?? state.lastModel) : undefined;
                 beat.phase(
                     `${mark("quiet")} Provider retry ${r.attempt || ""}`.trimEnd() +
                     (r.message ? ` · ${r.message}` : "") +
-                    (r.nextMs ? ` · next in ${Math.ceil(r.nextMs / 1000)}s` : "")
+                    (r.nextMs ? ` · next in ${Math.ceil(r.nextMs / 1000)}s` : "") +
+                    (way ? ` · Stop, then Continue on ${shortModel(way)}` : "")
                 );
-            }
+            },
+            // Another model is left: a rate limit hands off at its second retry.
+            rateLimitHandoffAt: attempt < chain.length - 1 ? RATE_LIMIT_HANDOFF_AT : undefined
         };
         try {
             metrics = await (serverTransport ? runOpenCodeServer : runOpenCode)(runOpts);
@@ -392,7 +403,7 @@ async function runAttempts(t: Turn, live: Live, ready: Ready): Promise<Outcome> 
             // A stale session id is fatal on both transports.
             if (isTurnPermissionError(error)) {
                 throw error;
-            } else if (isMissingSessionError(error) && runOpts.sessionId && !token.isCancellationRequested) {
+            } else if (!promptSentTo(error) && isMissingSessionError(error) && runOpts.sessionId && !token.isCancellationRequested) {
                 metrics = await restartAfterMissingSession(
                     runOpts,
                     serverTransport,
@@ -537,6 +548,12 @@ async function finishTurn(t: Turn, live: Live, outcome: Outcome): Promise<vscode
         response.markdown(`\n\n> ${mark("warn")} ${legacyNote}`);
     }
 
+    // The TUI's per-message line: time, speed, time to first token, context, cost.
+    if (metrics && !metrics.error && !metrics.cancelled && !metrics.timedOut && settings.get<boolean>("turnFooter", true)) {
+        const footerModel = metrics.model ?? chain[lastAttempt] ?? state.lastModel;
+        response.markdown(`\n\n*${turnFooter(metrics, footerModel ? own(cachedModelInfo(), footerModel)?.context : undefined)}*`);
+    }
+
     // Files the agent read or wrote: the "Used N references" list.
     if (metrics) {
         emitReferences(response, stepUris(cwd, metrics.steps));
@@ -611,6 +628,14 @@ async function finishTurn(t: Turn, live: Live, outcome: Outcome): Promise<vscode
                 ? `${Math.round((100 * contextTokens) / contextLimit)}%`
                 : `${Math.round(contextTokens / 1000)}k`
             : undefined;
+    // Rate-limited and no answer (stopped while it waited, failed, or still waiting at
+    // the cap): the next message goes to another model — a chip, never a resend of
+    // the task, which the session already holds.
+    const limitedModel = chain[lastAttempt] ?? metrics?.model ?? state.lastModel;
+    const switchModel = metrics?.rateLimits && (metrics.cancelled || metrics.error || metrics.timedOut) ? modelAfterRateLimit(limitedModel) : undefined;
+    if (switchModel) {
+        logChannel.appendLine(`[${stamp()}] rate-limited on ${limitedModel ?? "the default model"} (${metrics?.rateLimits} retries): offering ${switchModel}`);
+    }
     const failedTask = metrics?.failedTasks?.[0];
     const backgroundTask = metrics?.backgroundTasks?.[0];
     const sentVariant = variantFor(lastAttempt);
@@ -651,6 +676,7 @@ async function finishTurn(t: Turn, live: Live, outcome: Outcome): Promise<vscode
                 ? { backgroundTask: { agent: backgroundTask.agent, description: truncate(backgroundTask.description, 80), ...(backgroundTask.sessionId ? { taskId: safeSessionId(backgroundTask.sessionId) } : {}) } }
                 : {}),
             ...(cutOff ? { truncated: true } : {}),
+            ...(switchModel ? { switchModel } : {}),
             ...(metrics?.timedOut && metrics.stuckTool && !metrics.cancelled ? { stuckTool: truncate(metrics.stuckTool, 40) } : {}),
             timedOut: Boolean(metrics?.timedOut),
             cancelled: Boolean(metrics?.cancelled),
@@ -713,7 +739,7 @@ async function failTurn(t: Turn, live: Live, error: unknown): Promise<vscode.Cha
             prompt: replay,
             ...(notSent(error) ? { notSent: true } : {}),
             ...(bound
-                ? { sessionId: bound.id, cwd, turns: bound.turns, tokensIn: bound.tokensIn, tokensOut: bound.tokensOut, cost: bound.cost, toolOutputBytes: bound.toolOutputBytes }
+                ? { sessionId: bound.id, cwd, turns: bound.turns, tokensIn: bound.tokensIn, tokensOut: bound.tokensOut, cost: bound.cost, toolOutputBytes: bound.toolOutputBytes, model: bound.lastModel, context: bound.context }
                 : {})
         }
     };

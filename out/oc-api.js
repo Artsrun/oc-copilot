@@ -25,6 +25,8 @@ exports.sessionRoot = sessionRoot;
 function serverMajor(base) {
     return Number(((0, net_1.serverVersion)(base) ?? "").match(/^v?(\d+)\./)?.[1] ?? 1) >= 2 ? 2 : 1;
 }
+const needsTwo = (what) => () => Promise.reject(Object.assign(new Error(`${what} needs OpenCode 2: this server is OpenCode 1`), { code: "ENEEDSOPENCODE2" }));
+const MESSAGE_ID = /^msg_[A-Za-z0-9]{1,64}$/;
 const v1 = (base) => {
     const at = (path, cwd) => (0, net_1.withDirectory)(`${base}${path}`, cwd);
     return {
@@ -47,7 +49,11 @@ const v1 = (base) => {
         }),
         sessionSummarize: (cwd, id, body, timeoutMs) => (0, net_1.httpPostJson)(at((0, exports.sessionPath)(id, "summarize"), cwd), body, timeoutMs),
         permissionReply: (cwd, sessionId, askId, legacy, body, timeoutMs) => (0, net_1.httpRequestJson)("POST", at(legacy ? (0, exports.sessionPath)(sessionId, `permissions/${safeSessionId(askId)}`) : `/permission/${safeSessionId(askId)}/reply`, cwd), body, timeoutMs),
-        questionReply: (cwd, askId, body, timeoutMs) => (0, net_1.httpRequestJson)("POST", at(`/question/${safeSessionId(askId)}/reply`, cwd), body, timeoutMs)
+        questionReply: (cwd, askId, body, timeoutMs) => (0, net_1.httpRequestJson)("POST", at(`/question/${safeSessionId(askId)}/reply`, cwd), body, timeoutMs),
+        sessionGenerate: needsTwo("/btw"),
+        sessionRevertState: needsTwo("/undo"),
+        sessionRevert: needsTwo("/undo"),
+        sessionUnrevert: needsTwo("/redo")
     };
 };
 const propsOf = (ev) => ev.properties ?? {};
@@ -326,7 +332,36 @@ const v2 = (base) => {
             decision: body.reply === "once" || body.response === "once" ? "once" : "reject",
             ...(typeof body.message === "string" ? { message: body.message } : {})
         }, timeoutMs),
-        questionReply: () => Promise.reject(new Error("OpenCode 2 questions are not answered by the bridge"))
+        questionReply: () => Promise.reject(new Error("OpenCode 2 questions are not answered by the bridge")),
+        sessionGenerate: async (cwd, id, prompt, timeoutMs) => {
+            const d = data(await send("POST", url(`/session/${safeSessionId(id)}/generate`), { prompt }, timeoutMs));
+            const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+            return {
+                text: typeof d?.text === "string" ? d.text : "",
+                ...(d?.tokens ? { tokens: { input: n(d.tokens.input), output: n(d.tokens.output) } } : {}),
+                cost: n(d?.cost) ?? 0
+            };
+        },
+        sessionRevertState: async (cwd, id, timeoutMs) => {
+            const session = data(await get(url(`/session/${safeSessionId(id)}`), timeoutMs));
+            const list = data(await get(url(`/session/${safeSessionId(id)}/message`, { limit: 200 }), timeoutMs));
+            return {
+                ...(typeof session?.revert?.messageID === "string" ? { revert: session.revert.messageID } : {}),
+                users: (Array.isArray(list) ? list : [])
+                    .filter((m) => m?.type === "user" && typeof m.id === "string" && MESSAGE_ID.test(m.id))
+                    .map((m) => ({ id: String(m.id), text: String(m.text ?? "") }))
+            };
+        },
+        sessionRevert: async (cwd, id, messageID, timeoutMs) => {
+            if (!MESSAGE_ID.test(messageID)) {
+                throw new Error(`not an OpenCode message id: ${(0, core_1.truncate)(messageID, 40)}`);
+            }
+            const d = data(await send("POST", url(`/session/${safeSessionId(id)}/revert/stage`), { messageID, files: true }, timeoutMs));
+            return (Array.isArray(d?.files) ? d.files : [])
+                .filter((f) => typeof f?.file === "string")
+                .map((f) => ({ file: String(f.file), ...(typeof f.status === "string" ? { status: f.status } : {}) }));
+        },
+        sessionUnrevert: (cwd, id, timeoutMs) => send("DELETE", url(`/session/${safeSessionId(id)}/revert`), undefined, timeoutMs)
     };
 };
 const sets = { 1: v1, 2: v2 };

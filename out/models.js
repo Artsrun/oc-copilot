@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.modelRefProblem = exports.sortEfforts = exports.modelLabel = exports.cachedModelInfo = void 0;
+exports.modelAfterRateLimit = modelAfterRateLimit;
 exports.effortFor = effortFor;
 exports.contextNote = contextNote;
 exports.higherEffort = higherEffort;
@@ -68,6 +69,17 @@ const modelLabel = (id, info = (0, exports.cachedModelInfo)()) => {
     return name && name !== id && name !== id.split("/").slice(1).join("/") ? `${name} · \`${id}\`` : `\`${id}\``;
 };
 exports.modelLabel = modelLabel;
+function modelAfterRateLimit(current, info = (0, exports.cachedModelInfo)()) {
+    const settings = (0, core_1.config)();
+    const named = [settings.get("model", ""), ...(settings.get("fallbackModels", []) ?? [])]
+        .map((m) => (typeof m === "string" ? m.trim() : ""))
+        .filter((m) => m && m !== current);
+    if (named.length) {
+        return named[0];
+    }
+    const provider = current?.includes("/") ? current.slice(0, current.indexOf("/")) : "";
+    return provider ? Object.keys(info).find((id) => id !== current && id.startsWith(`${provider}/`)) : undefined;
+}
 const ID_LINE = /^[\w.@-]+\/\S+$/;
 const variantNames = (raw) => raw && typeof raw === "object" && !Array.isArray(raw)
     ? Object.entries(raw)
