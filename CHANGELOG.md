@@ -3,6 +3,13 @@
 Full release history, newest first; releases before the last one are condensed
 to their summary and headlines. The README ships the last five.
 
+### 0.0.250
+
+- **Fixed: a prompt that may have been delivered is not retried as a stale session**
+  when an HTTP 500 error mentions "session not found". The failed continuing turn
+  also retains its previous model and context in chat history. Check `PS`
+  (both checks failed on 0.0.249).
+
 ### 0.0.249
 
 A prompt that may have reached OpenCode is never sent again; Diagnose says when the

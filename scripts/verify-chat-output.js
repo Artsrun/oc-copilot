@@ -5842,6 +5842,7 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
                         });
                     }
                     if (v5.mode === "fail-post") return send(500, { name: "UnknownError", data: { message: "Unexpected server error" } });
+                    if (v5.mode === "fail-post-missing") return send(500, { name: "UnknownError", data: { message: "upstream session not found" } });
                     // A 4xx: the server refused the message, so it was not delivered (0.0.249).
                     if (v5.mode === "refuse-post") return send(400, { name: "BadRequestError", data: { message: "Bad request" } });
                     if (v5.mode === "tool-silent") {
@@ -6108,6 +6109,22 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         v5.mode = paModeSaved;
         add(`PS on 1.x a message POST answered 500 is not run again by the CLI (${v5.messages.length - psPosts} posts)`,
             v5.messages.length - psPosts === 1 && !logLines.slice(psLog).some((l) => /fake-agents\.js run\b|falling back to CLI/.test(l)) && /failed after the message was sent/.test(ps1.md));
+        const psPrior = { kind: "plan", sessionId: "ses_ps_existing", cwd: work, turns: 2, model: "oc/server-default", context: 12345, tokensIn: 100, tokensOut: 20, cost: 0.5 };
+        const psBefore = v5.messages.length;
+        const psSessions = v5.sessions.length;
+        v5.mode = "fail-post-missing";
+        const psMissing = await v5Turn("explain the existing session", {}, [{ participant: "opencodeCopilotBridge.chat", result: { metadata: psPrior } }]);
+        v5.mode = paModeSaved;
+        add("PS a post-delivery error mentioning a missing session is not retried on a new session",
+            v5.messages.length - psBefore === 1 && v5.sessions.length === psSessions &&
+            lastMsg().sid === psPrior.sessionId && /failed after the message was sent/.test(psMissing.md));
+        v5.mode = "fail-post";
+        const psContinue = await v5Turn("explain the existing session again", {}, [{ participant: "opencodeCopilotBridge.chat", result: { metadata: psPrior } }]);
+        v5.mode = paModeSaved;
+        const psRecovered = ext.__test.threadSession(v5Hist(psContinue), work);
+        add("PS a failed continuing turn retains its previous model, context and totals in thread history",
+            psRecovered?.id === psPrior.sessionId && psRecovered.turns === 3 && psRecovered.lastModel === psPrior.model &&
+            psRecovered.context === psPrior.context && psRecovered.tokensIn === psPrior.tokensIn && psRecovered.tokensOut === psPrior.tokensOut && psRecovered.cost === psPrior.cost);
         fs.rmSync(paFailDir, { recursive: true, force: true });
         Object.assign(settings, { transport: "server", executable: happy, planAgent: "plan", enforceReadOnly: true });
 

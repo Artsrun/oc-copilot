@@ -392,7 +392,7 @@ async function runAttempts(t: Turn, live: Live, ready: Ready): Promise<Outcome> 
             // A stale session id is fatal on both transports.
             if (isTurnPermissionError(error)) {
                 throw error;
-            } else if (isMissingSessionError(error) && runOpts.sessionId && !token.isCancellationRequested) {
+            } else if (!promptSentTo(error) && isMissingSessionError(error) && runOpts.sessionId && !token.isCancellationRequested) {
                 metrics = await restartAfterMissingSession(
                     runOpts,
                     serverTransport,
@@ -713,7 +713,7 @@ async function failTurn(t: Turn, live: Live, error: unknown): Promise<vscode.Cha
             prompt: replay,
             ...(notSent(error) ? { notSent: true } : {}),
             ...(bound
-                ? { sessionId: bound.id, cwd, turns: bound.turns, tokensIn: bound.tokensIn, tokensOut: bound.tokensOut, cost: bound.cost, toolOutputBytes: bound.toolOutputBytes }
+                ? { sessionId: bound.id, cwd, turns: bound.turns, tokensIn: bound.tokensIn, tokensOut: bound.tokensOut, cost: bound.cost, toolOutputBytes: bound.toolOutputBytes, model: bound.lastModel, context: bound.context }
                 : {})
         }
     };

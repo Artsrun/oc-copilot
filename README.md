@@ -644,6 +644,12 @@ All under `opencodeCopilotBridge.`.
 
 The last five releases; the full history is `CHANGELOG.md` in the repository.
 
+### 0.0.250
+
+- **Fixed: a delivered prompt is not retried when an error mentions a missing
+  session**, and a failed continuing turn retains its previous model and context.
+  Check `PS`.
+
 ### 0.0.249
 
 - **Fixed: a prompt that may have reached OpenCode is never sent again.** A turn whose
@@ -673,7 +679,3 @@ The last five releases; the full history is `CHANGELOG.md` in the repository.
   finishes the job promptly.** Shared startup remains available to other calls.
   Check `MP`.
 
-### 0.0.245
-
-- **Fixed: Stop while waiting for the previous OpenCode server to exit no longer
-  starts a server afterward.** Check `SB`.
