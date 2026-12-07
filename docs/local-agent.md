@@ -43,7 +43,11 @@ git status
 
 The tree must be clean; if not, stop and show it. Uncommitted changes are not the
 release: do not review, build or package them (0.0.248: a dirty tree that reverted the
-release read as three blockers). Check out `main`, or the branch of the pull request
+release read as three blockers). One exception, on Windows: in a checkout made before
+`.gitattributes` pinned `out/` to LF, every built `out/*.js` lists as modified while
+`git diff --stat` lists nothing. That is line endings only: run `git checkout -- out`
+(build output; the gate rebuilds it) and check again. Anything else modified: stop.
+Check out `main`, or the branch of the pull request
 the owner names if it is not merged yet, and pull.
 Then report:
 
