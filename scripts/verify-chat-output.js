@@ -1988,6 +1988,10 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
         add(`BG scripts/${f} is LF-only (CRLF breaks it under bash)`, raw !== undefined && !raw.includes("\r"));
     }
     add("BG .gitattributes pins *.sh to LF", !!attributes && /\*\.sh\s+text\s+eol=lf/.test(attributes));
+    // A Windows checkout writes out/ as CRLF (core.autocrlf) and tsc rewrites it LF: all 46
+    // files read as modified after every build, and local-agent.md's clean tree stopped the
+    // release there (simulated: 46 without the pin, 0 with it; REFS "out/ on Windows").
+    add("BG .gitattributes pins out/ to LF", !!attributes && /^out\/\*\*\s+text\s+eol=lf/m.test(attributes));
     // 0.0.147 shipped without start-parallel-agents.* because scripts/** was globbed.
     add("BG .vscodeignore never globs scripts/**", !/^\s*scripts\/\*\*/m.test(readRepo(".vscodeignore") || "scripts/**"));
     // 0.0.149's idle cap was computed and discarded; strict does not imply this.

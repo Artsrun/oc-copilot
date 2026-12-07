@@ -5,3 +5,7 @@
 .gitignore     text eol=lf
 .gitattributes text eol=lf
 *.sh           text eol=lf
+
+# Build output: tsc writes LF on every OS. Checked out as CRLF on Windows, every
+# built file read as modified with no diff.
+out/**         text eol=lf

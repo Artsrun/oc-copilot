@@ -5,6 +5,22 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## out/ on Windows: every build read as 46 modified files (2026-12-07)
+
+**Dated 2026-12-07.** From the owner's Windows machine (git 2.37.2.windows.2, `core.autocrlf`
+true): after a build, `git status` listed every `out/*.js` as modified, `git diff --stat` listed
+none, and git warned "LF will be replaced by CRLF". `* text=auto` checks `out/` out as CRLF;
+`tsc` writes LF. `docs/local-agent.md` requires a clean tree, so task 1 stopped at step 1.
+
+Simulated on Linux (a clone with `core.autocrlf=true`; the build modelled as each `out/` file
+rewritten from its LF blob): no pin, after a build: 46 modified. `out/** text eol=lf` pulled into
+that checkout: still 46 (attributes do not rewrite a working tree); `git checkout -- out`: 0, the
+files LF; rebuilt: 0. A fresh clone with the pin: `out/` LF, `src/` still CRLF, built: 0.
+`git add --renormalize .` staged nothing (the blobs were LF already). `BG .gitattributes pins
+out/ to LF` reads the pin; the one-time `git checkout -- out` is in `docs/local-agent.md`.
+
+---
+
 ## 0.0.251: OpenCode 2.4.3; the routes behind /btw, /undo and /redo; `always` is project-wide (2026-12-01)
 
 **Dated 2026-12-01.** Linux, Node 22.23.5, the scripted model, isolated HOME and XDG folders.
