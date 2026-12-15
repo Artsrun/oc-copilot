@@ -96,11 +96,6 @@ async function diagnose() {
         ? String(settings.get("timeoutMs", 0))
         : "0 — _no wall-clock cap; idleTimeoutMs is the only cap armed_"));
     lines.push(row("workspace", cwd));
-    const state = folder ? (0, session_1.getActiveSession)(cwd) : { turns: 0 };
-    lines.push(row("active session", state.id ? `\`${state.id}\` · ${state.turns} turn(s)` : "_none — send an @oc message_"));
-    lines.push(row("session scope", settings.get("sessionScope", "thread") === "workspace"
-        ? "**workspace** — every chat in this folder shares one session"
-        : "**thread** — each Copilot chat keeps its own session"));
     const catalog = await (0, models_1.getModelCatalog)(executable, cwd);
     lines.push(row("model catalog", `${catalog.models.length} model(s) · tier: **${catalog.source}**${catalog.fetchedAt ? ` · ${(0, models_1.catalogAge)(catalog)}` : ""}`));
     if (catalog.models.length) {
@@ -112,13 +107,7 @@ async function diagnose() {
     }
     lines.push("", "## Runtime", "", "| Check | Result |", "| --- | --- |");
     lines.push(row("vscode", `${vscode.version ?? "?"} · ${vscode.env?.appName ?? "?"}`));
-    const problem = (0, session_1.getParticipantProblem)();
-    const local = (0, session_1.localSessionProblem)();
-    lines.push(row("chat harness", problem
-        ? `${(0, followups_1.mark)("fail")} @oc not registered: ${(0, core_1.truncate)(problem, 80).replace(/\|/g, "\\|")} — this host has no chat participants; palette commands and gitScan still work`
-        : local
-            ? `${(0, followups_1.mark)("fail")} @oc is registered, but ${local}: turn the setting on (README, *Copilot harness*)`
-            : "@oc answers in a **Local** session only: the Copilot harness has no chat participants, and VS Code's docs say Local is removed in February 2027 (README, *Copilot harness*)"));
+    lines.push(row("chat harness", "no `@oc` chat participant in this build: OpenCode reaches Copilot as MCP tools (README, *OpenCode in the Copilot harness*)"));
     lines.push(row("harness settings", (0, session_1.harnessNote)()));
     lines.push(row("copilot harness tools", (0, oc_mcp_1.copilotConfigNote)().replace(/\|/g, "\\|")));
     lines.push(row("opentelemetry", otlpNote()));
@@ -136,28 +125,11 @@ async function diagnose() {
     await vscode.window.showTextDocument(doc, { preview: false });
 }
 async function quickActions() {
-    const cwd = (0, host_1.resolveFolder)()?.folder.uri.fsPath;
-    const state = cwd ? (0, session_1.getActiveSession)(cwd) : { turns: 0, id: undefined };
     const items = [
         {
-            label: "$(add) New session",
-            detail: "A new chat with @oc typed" + (state.id ? ` — the current chat keeps ${state.id}` : ""),
-            run: () => vscode.commands.executeCommand("opencodeCopilotBridge.newSession")
-        },
-        {
-            label: "$(list-unordered) Sessions…",
-            detail: "Continue, fork, close or delete one of this folder's sessions",
-            run: () => vscode.commands.executeCommand("opencodeCopilotBridge.sessions")
-        },
-        {
-            label: "$(git-branch) Worktrees…",
-            detail: "The worktrees /worktree made here: show changes, open, remove",
-            run: () => vscode.commands.executeCommand("opencodeCopilotBridge.worktrees")
-        },
-        {
-            label: "$(split-horizontal) Compose parallel lanes…",
-            detail: "A model and a task per lane; the command lands in the chat input",
-            run: () => vscode.commands.executeCommand("opencodeCopilotBridge.composeParallel")
+            label: "$(copy) Copy MCP config for Copilot",
+            detail: "The mcpServers.opencode entry for ~/.copilot/mcp-config.json",
+            run: () => vscode.commands.executeCommand("opencodeCopilotBridge.copilotMcpConfig")
         },
         {
             label: "$(settings-gear) Set default model",
@@ -168,6 +140,11 @@ async function quickActions() {
             label: "$(refresh) Refresh model catalog",
             detail: "Bypass the cached model list",
             run: () => vscode.commands.executeCommand("opencodeCopilotBridge.refreshModels")
+        },
+        {
+            label: "$(git-commit) gitScan config for opencode.json",
+            detail: "Copy the mcp.git-scan entry OpenCode itself needs",
+            run: () => vscode.commands.executeCommand("opencodeCopilotBridge.gitScanConfig")
         },
         {
             label: "$(stethoscope) Diagnose",

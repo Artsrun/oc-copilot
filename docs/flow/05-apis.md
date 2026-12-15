@@ -16,8 +16,8 @@ flowchart LR
   HTTP2["OpenCode 2 /api and SSE"]:::oc
   GIT["(っ•ω•)っ git"]:::bridge
   FS["(・∀・) config files"]:::oc
-  PR["(°ロ°) proposed API: chatParticipantAdditions"]:::risk
-  DP["(°ロ°) deprecated: chat participants, Local only"]:::risk
+  PR["(°ロ°) retired: proposed API chatParticipantAdditions"]:::risk
+  DP["(°ロ°) retired: chat participants, Local only"]:::risk
 
   VS <--> BR
   PR -.-> VS
@@ -33,16 +33,16 @@ flowchart LR
 
 | Area | APIs |
 | --- | --- |
-| Chat | `chat.createChatParticipant` (panel and inline, guarded: a host without it still activates), `followupProvider`, `onDidReceiveFeedback` |
+| Chat | None registered since 1.0.0-beta.1 (no `chat.createChatParticipant`). The chat layer, still compiled for the suite, was written against it, `followupProvider` included |
 | Response stream | `markdown`, `progress`, `anchor`, `reference`, `button`; task-progress overload feature-detected |
 | Commands | `registerCommand`, `executeCommand("workbench.action.chat.open")` with `isPartialQuery: true`, `executeCommand("vscode.changes")` for the worktree diff, `workbench.action.openSettings` |
 | Window | output channel, status bar, `showQuickPick`, `createQuickPick`, messages, `withProgress`, `showTextDocument` |
 | Workspace | `getConfiguration` (ours, and the host's `chat.defaultToCopilotHarness` and `chat.editor.localAgent.enabled`, read only), folders, trust, `onDidChangeConfiguration`, `openTextDocument`, `registerTextDocumentContentProvider` for the read-only `ocb-base:` diff side |
 | Env | `appName`, `remoteName`, `uiKind`, `clipboard`, `version` |
-| State | `globalState`: chip backoff, the one-time read-only and Local notices |
+| State | `globalState`: chip backoff and the one-time read-only notice, for the chat layer |
 | MCP (gitScan) | `lm.registerMcpServerDefinitionProvider`, `McpStdioServerDefinition`; its server copy via `workspace.fs` into `globalStorageUri`; `onDidGrantWorkspaceTrust` refreshes it |
-| Proposed | `chatParticipantAdditions` (needs `--enable-proposed-api` or Insiders; only the inline participant needs it) |
-| Activation | `onChatParticipant:*` and `onStartupFinished` (the prewarm, 3 s later); `deactivate()` kills the managed server |
+| Proposed | None since 1.0.0-beta.1 (`chatParticipantAdditions` was the inline participant's) |
+| Activation | `onStartupFinished`; `deactivate()` kills the managed server |
 
 ## OpenCode CLI (always via `spawnOpenCode`)
 

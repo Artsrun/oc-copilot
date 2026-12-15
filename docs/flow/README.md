@@ -2,12 +2,17 @@
 
 As of 0.0.242 (tested OpenCode: 2.0.18–2.3.2, and 1.18.27–1.19.6).
 
+> **Since 1.0.0-beta.1 `@oc` is not registered.** These pages describe the chat layer,
+> which is still compiled (the suite drives it) and which a Local session would reach.
+> What changed in activation is said on pages 3, 5 and 8; the way in that remains, OpenCode
+> as MCP tools, is page 8.
+
 > **One-line truth** (´-ω-)
 > Copilot only routes a prompt, attachments and turn history to the `@oc`
 > participant, in a Local chat session. OpenCode then does **all** the work with
 > its **own** tools. No tool bridge in either direction. Copilot's model picker
 > is ignored. The other way in, for a harness with no participants: Copilot's own
-> agent calls OpenCode as an MCP tool (page 8, alpha).
+> agent calls OpenCode as an MCP tool (page 8, beta).
 
 ## Pages
 

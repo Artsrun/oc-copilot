@@ -3,6 +3,37 @@
 Full release history, newest first; releases before the last one are condensed
 to their summary and headlines. The README ships the last five.
 
+### 1.0.0-beta.1
+
+- **No `@oc` chat participant.** The manifest contributes no chat participant, keybinding,
+  API proposal or participant activation event, and `activate()` registers none: no inline
+  chat, no follow-up chips, no warning that `@oc` cannot run or that Local is hidden. The
+  Copilot harness (VS Code 1.142+) has no participants, and VS Code's documentation gives
+  Local, where they still answer, an end in February 2027. OpenCode reaches Copilot as MCP
+  tools (`opencode_ask`, `opencode_dev` with `--dev`, `opencode_wait`, `opencode_cancel`);
+  the README's section on them is now beta, not alpha. `@oc` stays the 0.0.x line (last
+  release 0.0.251). Checks `IL`, `HR`.
+- **A smaller palette.** New Session, New Chat, Ask in Chat, Sessions, Compose Parallel Lanes
+  and the four worktree commands leave the manifest (and the Ctrl+Alt+O keybindings go).
+  They stay registered, undeclared, for the chat code's own buttons. **Quick Actions** lists
+  what is left: Copy MCP Config for Copilot, Set Default Model, Refresh Model Catalog,
+  gitScan config, Diagnose, Show Debug Log. **Diagnose** drops the `active session` and
+  `session scope` rows and says this build has no `@oc`; the harness settings row stays.
+  The status bar tooltip no longer says "No active OpenCode session yet". Checks `QA`, `NS`, `HR`.
+- **25 settings are retired** (`deprecationMessage`, no effect): every one only the
+  participant read, plus `serverPort` (the MCP server starts its own server on a free
+  port) and `debugLog` (it gated the CLI runner's delta lines). Listed in the README.
+  Activation no longer schedules the prewarm: it started a server in the window that no
+  chat turn would use. Check `PV`.
+- **The chat code is still in the package, and nothing registers it.** Its removal is
+  staged, as OpenCode 1's is: the suite stands in for the host (`standIn`, after
+  `activate()`), the retired manifest declaration lives in
+  `scripts/fixtures/chat-participants.json`, and a module goes only once no check drives it.
+  1453 checks pass.
+- Version `1.0.0-beta.1`: a semver pre-release. `vsce package` takes it, `vsce publish` refuses
+  it ("The VS Marketplace doesn't support prerelease versions", `publish.js`), so this VSIX is
+  for a local install (`code --install-extension`).
+
 ### 0.0.251
 
 - **`/btw <question>`**: a side question answered from this chat's OpenCode session,

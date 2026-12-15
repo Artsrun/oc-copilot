@@ -12,10 +12,11 @@ import { baseText, changedFiles, removeWorktree, worktreeDiff } from "./worktree
 // Read-only documents: a worktree file as its base commit has it.
 const BASE_SCHEME = "ocb-base";
 
-// Every non-chat command in the manifest, registered once at activation. The
-// chat-generated commands (`/new`, `/model`, …) are handled inside handleChat;
-// these are the toolbar, palette, and follow-up-button commands that must reach
-// Copilot Chat regardless of whether a participant exists.
+// The non-chat commands in the manifest, registered once at activation, and the
+// ones only the chat layer's buttons run (retryLast, newChat, newSession, sessions,
+// composeParallel, the worktree set): undeclared since 1.0, so no palette entry,
+// kept until the chat layer goes (AGENTS.md, §1). The chat-generated commands
+// (`/new`, `/model`, …) are handled inside handleChat.
 export function registerCommands(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
         vscode.commands.registerCommand("opencodeCopilotBridge.setModel", () => setDefaultModel()),

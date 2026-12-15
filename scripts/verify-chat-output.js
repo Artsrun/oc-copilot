@@ -265,6 +265,9 @@ const settings = {
 };
 
 const repoDir = path.join(__dirname, "..");
+// The retired @oc participants' manifest declaration (1.0 contributes none): what the chat
+// layer's command tables, /help and README rows are still checked against.
+const chatParticipantsDecl = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "chat-participants.json"), "utf8"));
 let quickPickScript;
 const quickPicksShown = [];
 let lastStatusItem;
@@ -416,6 +419,23 @@ ext.activate({
     workspaceState: { get: (k) => memento.get(k), update: async (k, v) => void memento.set(k, v) },
     globalState: { get: (k) => globalMemento.get(k), update: async (k, v) => void globalMemento.set(k, v) }
 });
+// 1.0: activation registers no chat participant (the suite checks that below, IL). The chat
+// layer is still compiled, and nearly every group drives it, so the suite stands in for the
+// host the way the retired registration did: same ids, same handlers, a follow-up provider
+// keyed on the turn's metadata, and the icon. Its manifest declaration is
+// scripts/fixtures/chat-participants.json.
+const activatedParticipants = Object.keys(global.__participants || {});
+{
+    const chatEntry = require(path.join(__dirname, "..", "out", "chat.js"));
+    const { followupsFor } = require(path.join(__dirname, "..", "out", "chat-boot.js"));
+    const standIn = (id, handler) => {
+        const registered = vscodeStub.chat.createChatParticipant(id, handler);
+        registered.iconPath = vscodeStub.Uri.joinPath(vscodeStub.Uri.file(repoDir), "media", "icon.png");
+        registered.followupProvider = { provideFollowups: (result) => followupsFor((result?.metadata ?? {})) };
+    };
+    standIn("opencodeCopilotBridge.chat", chatEntry.handleChat);
+    standIn("opencodeCopilotBridge.inline", (r, c, s, t) => chatEntry.handleChat(r, c, s, t, { inline: true }));
+}
 
 function stream() {
     const chatMarkdown = [];
@@ -841,7 +861,7 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     const helpChat = i1.chatMarkdown.join("");
     add("I /help command renders the table", /\/dev <task>/.test(helpChat) && /\| Command \|/.test(helpChat));
     const iPkg = require(path.join(__dirname, "..", "package.json"));
-    const iRowless = iPkg.contributes.chatParticipants[0].commands.map((c) => c.name).filter((n) => !new RegExp("^\\| `/" + n + "[ `]", "m").test(helpChat));
+    const iRowless = chatParticipantsDecl[0].commands.map((c) => c.name).filter((n) => !new RegExp("^\\| `/" + n + "[ `]", "m").test(helpChat));
     add(`I /help gives every panel command its own row${iRowless.length ? ` (missing: ${iRowless.join(", ")})` : ""}`, iRowless.length === 0);
     add("I /help says one session per chat under the default sessionScope", /one ongoing session per chat\b/.test(helpChat) && !/per folder|per workspace/.test(helpChat));
     settings.sessionScope = "workspace";
@@ -4841,10 +4861,7 @@ const lbProvider = (global.__participant || {}).followupProvider;
     // tables must not drift — the mirror of the BE setting-drift guard, for
     // commands. Rendering no typing and no spawn, this is pure manifest⇄source
     // consistency, asserted against both artifacts.
-    const lbPkgCommands = (
-        (require(path.join(__dirname, "..", "package.json")).contributes.chatParticipants || [])
-            .find((p) => p.id === "opencodeCopilotBridge.chat")?.commands || []
-    );
+    const lbPkgCommands = (chatParticipantsDecl.find((p) => p.id === "opencodeCopilotBridge.chat")?.commands || []);
     const lbNames = lbPkgCommands.map((c) => c.name);
     // v176: kind commands come from the runtime table too. /plan was in it (and
     // in /help) since v168 but missing from the manifest, so it could not be
@@ -4860,7 +4877,7 @@ const lbProvider = (global.__participant || {}).followupProvider;
     );
     // 0.0.228: the participant's own line named six commands, and /worktree said
     // "a new worktree" after 0.0.226 made follow-ups continue it.
-    const lbParticipant = (require(path.join(__dirname, "..", "package.json")).contributes.chatParticipants || []).find((p) => p.id === "opencodeCopilotBridge.chat") || {};
+    const lbParticipant = chatParticipantsDecl.find((p) => p.id === "opencodeCopilotBridge.chat") || {};
     const lbMissing = ["dev", "parallel", "worktree", "sessions", "compact", "help"].filter((c) => !new RegExp(`/${c}\\b`).test(lbParticipant.description || ""));
     add(`LB the participant's description names the task commands${lbMissing.length ? ` (missing: ${lbMissing.join(", ")})` : ""}`, lbMissing.length === 0);
     const lbWt = lbPkgCommands.find((c) => c.name === "worktree")?.description || "";
@@ -5763,10 +5780,12 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         Object.assign(settings, { transport: spSaved.t, serverPort: spSaved.p, serverHostname: spSaved.h, executable: spSaved.e, timeoutMs: spSaved.to, idleTimeoutMs: spSaved.i, groupProgress: spSaved.g, attachDevToServer: spSaved.a });
     }
 
-    // QA (v184): the Quick Actions button. Its first item, Ask OpenCode (what
-    // Enter picks), and "OpenCode: Ask in Chat" filled in "Continue from where
-    // you stopped…" and called chat.open without isPartialQuery — which SUBMITS
-    // (chatActions.ts acceptInput): every click started a run.
+    // QA (v184): the Quick Actions button. "OpenCode: Ask in Chat" filled in
+    // "Continue from where you stopped…" and called chat.open without
+    // isPartialQuery — which SUBMITS (chatActions.ts acceptInput): every click
+    // started a run. 1.0: Quick Actions holds no chat item (no @oc to open); the
+    // retryLast command stays registered for the chat layer's buttons, and its
+    // checks stay.
     {
         const executed = [];
         const realExec = vscodeStub.commands.executeCommand;
@@ -5780,13 +5799,11 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         vscodeStub.window.showQuickPick = async (items) => ((picked = items), items[0]);
         await registeredCommands.get("opencodeCopilotBridge.quickActions")();
         const opened = executed.filter((c) => c[0] === "workbench.action.chat.open");
-        // v190: Ask OpenCode merged into New session (both opened a chat with
-        // @oc typed); New session does it in a NEW chat.
-        add("QA Quick Actions leads with New session; Ask OpenCode is gone", !!picked && /New session/.test(picked[0].label) && !picked.some((i) => /Ask OpenCode/.test(i.label)));
-        add("QA Quick Actions offers Worktrees… (0.0.229)", !!picked && picked.some((i) => /Worktrees…/.test(i.label)));
+        add("QA Quick Actions leads with Copy MCP config for Copilot", !!picked && /Copy MCP config for Copilot/.test(picked[0].label));
         add(
-            "QA New session opens a new chat, types @oc and sends nothing",
-            executed.some((c) => c[0] === "workbench.action.chat.newChat") && opened.length === 1 && opened[0][1].query === "@oc " && opened[0][1].isPartialQuery === true
+            "QA Quick Actions holds no chat item: no session, lane or worktree entry, and picking opens no chat",
+            !!picked && !picked.some((i) => /session|lanes|worktree|chat/i.test(i.label)) && opened.length === 0 &&
+            executed.some((c) => c[0] === "opencodeCopilotBridge.copilotMcpConfig")
         );
         executed.length = 0;
         await registeredCommands.get("opencodeCopilotBridge.retryLast")();
@@ -7798,12 +7815,15 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
     ext.deactivate();
     add("GC deactivate does not resurrect the usage store", globalMemento.get("opencode.usage.v1") === undefined);
 
-    // IL (v186): @oc in inline chat (Ctrl+I). The manifest half guards the
+    // IL (v186): @oc in inline chat (Ctrl+I). The declaration half guards the
     // stable-host trap measured in chatParticipant.contribution.ts (main): a
     // participant declaring `locations` without the chatParticipantAdditions
     // proposal is SKIPPED — so the panel participant must never declare it.
+    // 1.0: the manifest declares none of it (scripts/fixtures/chat-participants.json
+    // keeps the declaration for the chat layer the suite still drives), and
+    // activation registered no participant before the suite stood in for the host.
     const ilPkg = require(path.join(__dirname, "..", "package.json"));
-    const ilParts = ilPkg.contributes.chatParticipants || [];
+    const ilParts = chatParticipantsDecl;
     const ilMain = ilParts.find((p) => p.id === "opencodeCopilotBridge.chat");
     const ilInline = ilParts.find((p) => p.id === "opencodeCopilotBridge.inline");
     add("IL the panel participant declares no locations (a stable host would skip it)", Boolean(ilMain) && ilMain.locations === undefined);
@@ -7811,16 +7831,20 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         "IL the inline participant is @oc in the editor only",
         Boolean(ilInline) && ilInline.name === "oc" && JSON.stringify(ilInline.locations) === JSON.stringify(["editor"])
     );
-    add("IL the only API proposal is chatParticipantAdditions", JSON.stringify(ilPkg.enabledApiProposals) === JSON.stringify(["chatParticipantAdditions"]));
-    add("IL the inline participant has its activation event", ilPkg.activationEvents.includes("onChatParticipant:opencodeCopilotBridge.inline"));
+    add(
+        "IL 1.0 contributes no chat participant, keybinding, API proposal or participant activation event",
+        ilPkg.contributes.chatParticipants === undefined && ilPkg.contributes.keybindings === undefined && ilPkg.enabledApiProposals === undefined &&
+        !ilPkg.activationEvents.some((e) => e.startsWith("onChatParticipant:")) && !/"@oc/.test(JSON.stringify(ilPkg.contributes))
+    );
     const ilMainCmds = new Map((ilMain?.commands || []).map((c) => [c.name, c.description]));
     add(
         "IL every inline command is a panel command, same description",
         (ilInline?.commands || []).length > 0 && ilInline.commands.every((c) => ilMainCmds.get(c.name) === c.description)
     );
     const ilReg = global.__participants || {};
+    add("IL activate registers no chat participant", activatedParticipants.length === 0);
     add(
-        "IL activate registers both participants, each with icon and follow-ups",
+        "IL the suite's stand-in registers both, each with icon and follow-ups",
         ["opencodeCopilotBridge.chat", "opencodeCopilotBridge.inline"].every(
             (id) => ilReg[id] && ilReg[id].participant.iconPath && typeof ilReg[id].participant.followupProvider?.provideFollowups === "function"
         )
@@ -8287,8 +8311,7 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         add("AL a user alias overrides a default and adds new ones", A("/p x", { p: "plan" }).prompt === "/plan x" && A("/zg a | b", { "/zg": "/parallel" }).prompt === "/parallel a | b");
         add("AL an alias to a non-command is refused", /not a command/.test(A("/zz x", { zz: "paralel" }).problem || "") && A("/zz x", { zz: "paralel" }).prompt === "/zz x");
         add("AL /? and /h are help; text that is not an alias is left alone", A("/?").prompt === "/help" && A("/h").prompt === "/help" && A("/usr/bin is odd").prompt === "/usr/bin is odd");
-        const alPkg = require(path.join(__dirname, "..", "package.json"));
-        const alNames = (alPkg.contributes.chatParticipants || []).flatMap((p) => (p.commands || []).map((c) => c.name));
+        const alNames = chatParticipantsDecl.flatMap((p) => (p.commands || []).map((c) => c.name));
         add("AL no alias is in the manifest (the / menu stays one entry per command)", Object.keys(ext.__test.commandAliases()).every((k) => !alNames.includes(k)));
 
         // On OpenCode 2: what reached the server is the agent posted to the session and
@@ -8335,7 +8358,7 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         );
         const rmSrc = fs.readdirSync(path.join(repoDir, "src")).filter((f) => f.endsWith(".ts")).map((f) => rmRead(path.join("src", f))).join("\n");
         add("RM no source imports ./flow or draws mermaid", !/from "\.\/flow"/.test(rmSrc) && !/mermaid/i.test(rmSrc));
-        add("RM neither participant offers /flow", rmPkg.contributes.chatParticipants.every((p) => !p.commands.some((c) => c.name === "flow")));
+        add("RM neither participant offers /flow", chatParticipantsDecl.every((p) => !p.commands.some((c) => c.name === "flow")));
         add("RM /flow is no control command and /f no alias", !ext.__test.slashCommands.includes("flow") && ext.__test.resolveAlias("/f 2", ext.__test.commandAliases({})).prompt === "/f 2");
         add("RM a user alias to flow is refused as a non-command", /not a command/.test(ext.__test.resolveAlias("/zz", ext.__test.commandAliases({ zz: "flow" })).problem || ""));
         add("RM the gate allows no out/flow.js and the package ignores no mermaid probe", !/flow\.js/.test(rmRead("scripts/ship-gate.js")) && !/mermaid/.test(rmRead(".vscodeignore")));
@@ -8409,8 +8432,13 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         add("NS under workspace scope New session also clears the folder's session", !(memento.get(`opencode.session:${work}`) || {}).id);
         settings.sessionScope = "thread";
         const nsPkg = require(path.join(__dirname, "..", "package.json"));
-        const hidden = (nsPkg.contributes.menus.commandPalette || []).filter((m) => m.when === "false").map((m) => m.command);
-        add("NS Ask in Chat and New Chat stay registered but leave the palette", ["retryLast", "newChat"].every((c) => registeredCommands.has(`opencodeCopilotBridge.${c}`) && hidden.includes(`opencodeCopilotBridge.${c}`)));
+        const nsDeclared = new Set(nsPkg.contributes.commands.map((c) => c.command));
+        const nsChatOnly = ["retryLast", "newChat", "newSession", "sessions", "composeParallel", "worktrees", "worktreeDiff", "worktreeOpen", "worktreeRemove"];
+        add(
+            "NS the chat layer's commands stay registered for its buttons, and the manifest contributes none of them (1.0)",
+            nsChatOnly.every((c) => registeredCommands.has(`opencodeCopilotBridge.${c}`) && !nsDeclared.has(`opencodeCopilotBridge.${c}`)) &&
+            !(nsPkg.contributes.menus.commandPalette || []).length
+        );
         vscodeStub.commands.executeCommand = realExec;
     }
 
@@ -8550,7 +8578,7 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         settings.serverPort = slSaved.p;
         settings.transport = slSaved.t;
         const slPkg = require(path.join(__dirname, "..", "package.json"));
-        add("SL /sessions is a panel command, and `/ls` its alias", slPkg.contributes.chatParticipants[0].commands.some((c) => c.name === "sessions") && ext.__test.resolveAlias("/ls", ext.__test.commandAliases({})).prompt === "/sessions");
+        add("SL /sessions is a panel command, and `/ls` its alias", chatParticipantsDecl[0].commands.some((c) => c.name === "sessions") && ext.__test.resolveAlias("/ls", ext.__test.commandAliases({})).prompt === "/sessions");
     }
 
     // PW: the /parallel composer — one quick pick per lane (type the task,
@@ -9918,9 +9946,9 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
             );
             const pvPkg = JSON.parse(fs.readFileSync(path.join(repoDir, "package.json"), "utf8"));
             add(
-                "PV activation schedules it after startup, off the activation path",
+                "PV 1.0 activation schedules no prewarm: no chat turn of this window would use the server it started",
                 pvPkg.activationEvents.includes("onStartupFinished") &&
-                /setTimeout\(\(\) => void prewarmFolder\(\), PREWARM_DELAY_MS\)/.test(fs.readFileSync(path.join(repoDir, "src", "extension.ts"), "utf8"))
+                !/PREWARM_DELAY_MS|setTimeout/.test(fs.readFileSync(path.join(repoDir, "src", "extension.ts"), "utf8"))
             );
             ext.deactivate();
             delete vscodeStub.workspace.isTrusted;
@@ -10434,13 +10462,15 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
 
     // 0.0.231 HR: VS Code's Copilot harness has no chat participants (1.142+, the
     // API deprecated). A host without the API threw at the panel registration and
-    // activate() stopped there: no palette commands, no gitScan provider.
+    // activate() stopped there: no palette commands, no gitScan provider. 1.0
+    // registers no participant at all, so a host with the API and one without it
+    // activate the same way: commands, gitScan and the MCP server, no warning.
     {
         let doc231 = "";
         Object.assign(vscodeStub.workspace, { openTextDocument: async (o) => ((doc231 = o.content), {}) });
         vscodeStub.window.showTextDocument = async () => undefined;
         await registeredCommands.get("opencodeCopilotBridge.diagnose")();
-        add("HR Diagnose: a registered @oc answers in a Local session; harness settings read, unset", /\| chat harness \| @oc answers in a \*\*Local\*\* session only/.test(doc231) && doc231.includes("| harness settings | chat.defaultToCopilotHarness unset · chat.editor.localAgent.enabled unset |"));
+        add("HR Diagnose: no @oc in this build; harness settings read, unset", /\| chat harness \| no `@oc` chat participant in this build: OpenCode reaches Copilot as MCP tools/.test(doc231) && doc231.includes("| harness settings | chat.defaultToCopilotHarness unset · chat.editor.localAgent.enabled unset |") && !/\| active session \||\| session scope \|/.test(doc231));
 
         const saved231 = { chat: vscodeStub.chat, commands: new Map(registeredCommands), provider: gitScanProvider, warn: vscodeStub.window.showWarningMessage };
         const toasts231 = [];
@@ -10468,17 +10498,17 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         // The prewarm timer: no server after deactivate (§5).
         for (const d of ctx231.subscriptions) d.dispose?.();
         add("HR activate without a chat participant API throws nothing", threw231 === "");
-        add("HR palette commands and the gitScan provider still register without @oc",
-            ["diagnose", "quickActions", "worktrees", "gitScanConfig", "newSession"].every((c) => registeredCommands.has(`opencodeCopilotBridge.${c}`)) && !!gitScanProvider);
+        add("HR palette commands and the gitScan provider register without the chat API",
+            ["diagnose", "quickActions", "gitScanConfig", "copilotMcpConfig", "setModel"].every((c) => registeredCommands.has(`opencodeCopilotBridge.${c}`)) && !!gitScanProvider);
         const log231 = logLines.slice(logFrom231).join("\n");
-        add("HR the log names VS Code, the harness settings and why @oc is missing",
-            log231.includes("chat harness: VS Code 1.136.0 · chat.defaultToCopilotHarness true · chat.editor.localAgent.enabled unset · @oc not registered: "));
-        add("HR one toast says @oc cannot run, nothing tries the inline participant",
-            toasts231.length === 1 && toasts231[0].includes("@oc cannot run") && !log231.includes("inline @oc unavailable"));
+        add("HR the log names VS Code, the harness settings and that this build has no @oc",
+            log231.includes("VS Code 1.136.0 · chat.defaultToCopilotHarness true · chat.editor.localAgent.enabled unset · no @oc chat participant in this build: OpenCode reaches Copilot as MCP tools"));
+        add("HR no toast: nothing is missing, so nothing is warned about, and no participant is tried",
+            toasts231.length === 0 && !log231.includes("inline @oc unavailable") && !log231.includes("not registered"));
         doc231 = "";
         await registeredCommands.get("opencodeCopilotBridge.diagnose")?.();
-        add("HR Diagnose names the failure and the harness setting",
-            /\| chat harness \| \S+ @oc not registered: .*palette commands and gitScan still work \|/.test(doc231) && doc231.includes("chat.defaultToCopilotHarness true"));
+        add("HR Diagnose names the build and the harness setting",
+            /\| chat harness \| no `@oc` chat participant in this build/.test(doc231) && doc231.includes("chat.defaultToCopilotHarness true"));
 
         vscodeStub.chat = saved231.chat;
         vscodeStub.window.showWarningMessage = saved231.warn;
@@ -10487,9 +10517,9 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         gitScanProvider = saved231.provider;
         delete settings.defaultToCopilotHarness;
 
-        // 0.0.235 HR (M3): VS Code shows the Local session target only while
-        // chat.editor.localAgent.enabled is not false (1.144.0 bundle), and @oc
-        // answers only there: say it outside chat, once, where the setting is.
+        // 0.0.235 HR (M3), 1.0: with Local hidden (chat.editor.localAgent.enabled false) the
+        // old build said so once, outside chat, because @oc answered only there. No @oc
+        // now, so there is nothing to say: no warning, however often a window starts.
         const toasts235 = [];
         vscodeStub.window.showWarningMessage = (text, ...items) => (toasts235.push([String(text), items]), Promise.resolve(undefined));
         settings["editor.localAgent.enabled"] = false;
@@ -10499,14 +10529,8 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
             for (const d of ctx.subscriptions) d.dispose?.();
         };
         activate235();
-        const first235 = toasts235.length;
         activate235();
-        add(`HR Local hidden: one warning names chat.editor.localAgent.enabled, with Open Settings (${JSON.stringify(toasts235[0] ?? null).slice(0, 160)})`,
-            first235 === 1 && /chat\.editor\.localAgent\.enabled/.test(toasts235[0]?.[0] ?? "") && /@oc\b/.test(toasts235[0]?.[0] ?? "") && (toasts235[0]?.[1] ?? []).includes("Open Settings"));
-        add("HR …said once: the next window does not repeat it", toasts235.length === 1);
-        doc231 = "";
-        await registeredCommands.get("opencodeCopilotBridge.diagnose")?.();
-        add("HR Diagnose: @oc is registered, but VS Code offers no Local session", /\| chat harness \| \S+ @oc is registered, but chat\.editor\.localAgent\.enabled is off/.test(doc231));
+        add("HR Local hidden: activation warns about nothing", toasts235.length === 0);
         delete settings["editor.localAgent.enabled"];
         vscodeStub.window.showWarningMessage = saved231.warn;
         delete vscodeStub.workspace.openTextDocument;

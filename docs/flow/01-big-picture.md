@@ -69,5 +69,6 @@ flowchart LR
    overrides (`enforcedConfigContent`); before a read-only turn the effective
    rules are read back where it runs, and a reopened rule means nothing is sent
    (page 3).
-7. **The front door is deprecated.** The Copilot harness has no chat
-   participants, so `@oc` answers in Local sessions only (page 8).
+7. **The front door is closed.** The Copilot harness has no chat
+   participants, so since 1.0.0-beta.1 `@oc` is not registered; OpenCode reaches
+   Copilot as MCP tools (page 8).

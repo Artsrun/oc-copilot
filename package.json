@@ -1,8 +1,8 @@
 {
   "name": "opencode-copilot-bridge",
   "displayName": "OpenCode Copilot Bridge",
-  "description": "Delegate research, planning, and development to OpenCode from GitHub Copilot Chat.",
-  "version": "0.0.251",
+  "description": "OpenCode as MCP tools for GitHub Copilot: Copilot's agent hands research, planning and development to a local OpenCode. Beta; no @oc chat participant.",
+  "version": "1.0.0-beta.1",
   "publisher": "local",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -13,16 +13,13 @@
   "engines": {
     "vscode": "^1.104.0"
   },
-  "enabledApiProposals": [
-    "chatParticipantAdditions"
-  ],
   "categories": [
     "Other"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "A chat turn spawns the configured OpenCode executable and reaches the configured server, so a workspace that is not trusted must not be able to choose either.",
+      "description": "A run spawns the configured OpenCode executable and reaches the configured server, so a workspace that is not trusted must not be able to choose either.",
       "restrictedConfigurations": [
         "opencodeCopilotBridge.executable",
         "opencodeCopilotBridge.dataHome",
@@ -35,12 +32,10 @@
     },
     "virtualWorkspaces": {
       "supported": false,
-      "description": "A chat turn spawns a local OpenCode executable, which a virtual file system does not provide."
+      "description": "A run spawns a local OpenCode executable, which a virtual file system does not provide."
     }
   },
   "activationEvents": [
-    "onChatParticipant:opencodeCopilotBridge.chat",
-    "onChatParticipant:opencodeCopilotBridge.inline",
     "onStartupFinished"
   ],
   "main": "./out/extension.js",
@@ -49,116 +44,6 @@
       {
         "id": "opencodeCopilotBridge.gitScan",
         "label": "OpenCode gitScan"
-      }
-    ],
-    "chatParticipants": [
-      {
-        "id": "opencodeCopilotBridge.chat",
-        "name": "oc",
-        "fullName": "OpenCode Copilot Bridge",
-        "description": "One ongoing OpenCode session. Describe the task (plan, the default agent), or use /dev /parallel /worktree /sessions /compact /btw /undo /new /model /help, or dev:, model:id inline.",
-        "isSticky": true,
-        "commands": [
-          {
-            "name": "ping",
-            "description": "Connectivity check — no model call, no cost"
-          },
-          {
-            "name": "env",
-            "description": "Config, plugins, hooks, MCP servers, commands and skills OpenCode has loaded"
-          },
-          {
-            "name": "plan",
-            "description": "Read-only planning agent (the default) — use it to leave a sticky /dev"
-          },
-          {
-            "name": "dev",
-            "description": "Editing agent — may write files"
-          },
-          {
-            "name": "parallel",
-            "description": "Run independent lanes at once — separate them with |, ;; or a --- line"
-          },
-          {
-            "name": "session",
-            "description": "Session id, turns, totals"
-          },
-          {
-            "name": "stop",
-            "description": "Stop a run still going on the server"
-          },
-          {
-            "name": "worktree",
-            "description": "Editing agent in its own git worktree + branch; follow-ups in this chat continue it — your checkout is untouched"
-          },
-          {
-            "name": "new",
-            "description": "Start a fresh OpenCode session"
-          },
-          {
-            "name": "compact",
-            "description": "Summarise this chat's OpenCode session now — one model pass"
-          },
-          {
-            "name": "btw",
-            "description": "A side question answered from this chat's session — nothing is added to it (OpenCode 2)"
-          },
-          {
-            "name": "undo",
-            "description": "Take your last message out of the session, its file changes too (OpenCode 2)"
-          },
-          {
-            "name": "redo",
-            "description": "Put back what /undo took out, one message at a time (OpenCode 2)"
-          },
-          {
-            "name": "model",
-            "description": "Show or change the model chain"
-          },
-          {
-            "name": "sessions",
-            "description": "This folder's OpenCode sessions — continue, fork, close or delete one"
-          },
-          {
-            "name": "help",
-            "description": "Show every command and prefix"
-          }
-        ]
-      },
-      {
-        "id": "opencodeCopilotBridge.inline",
-        "name": "oc",
-        "fullName": "OpenCode Copilot Bridge",
-        "description": "Ask OpenCode about this file — the selection (or cursor line) goes with the prompt.",
-        "locations": [
-          "editor"
-        ],
-        "commands": [
-          {
-            "name": "plan",
-            "description": "Read-only planning agent (the default) — use it to leave a sticky /dev"
-          },
-          {
-            "name": "dev",
-            "description": "Editing agent — may write files"
-          },
-          {
-            "name": "session",
-            "description": "Session id, turns, totals"
-          },
-          {
-            "name": "stop",
-            "description": "Stop a run still going on the server"
-          },
-          {
-            "name": "new",
-            "description": "Start a fresh OpenCode session"
-          },
-          {
-            "name": "help",
-            "description": "Show every command and prefix"
-          }
-        ]
       }
     ],
     "commands": [
@@ -179,14 +64,6 @@
         "title": "OpenCode: Show Debug Log"
       },
       {
-        "command": "opencodeCopilotBridge.newSession",
-        "title": "OpenCode: New Session"
-      },
-      {
-        "command": "opencodeCopilotBridge.newChat",
-        "title": "OpenCode: New Chat"
-      },
-      {
         "command": "opencodeCopilotBridge.diagnose",
         "title": "OpenCode: Diagnose"
       },
@@ -196,81 +73,11 @@
         "icon": "$(code)"
       },
       {
-        "command": "opencodeCopilotBridge.retryLast",
-        "title": "OpenCode: Ask in Chat"
-      },
-      {
-        "command": "opencodeCopilotBridge.sessions",
-        "title": "OpenCode: Sessions"
-      },
-      {
-        "command": "opencodeCopilotBridge.composeParallel",
-        "title": "OpenCode: Compose Parallel Lanes"
-      },
-      {
         "command": "opencodeCopilotBridge.refreshModels",
         "title": "OpenCode: Refresh Model Catalog"
-      },
-      {
-        "command": "opencodeCopilotBridge.worktrees",
-        "title": "OpenCode: Worktrees"
-      },
-      {
-        "command": "opencodeCopilotBridge.worktreeDiff",
-        "title": "OpenCode: Show Worktree Diff"
-      },
-      {
-        "command": "opencodeCopilotBridge.worktreeOpen",
-        "title": "OpenCode: Open Worktree in New Window"
-      },
-      {
-        "command": "opencodeCopilotBridge.worktreeRemove",
-        "title": "OpenCode: Remove Worktree"
-      }
-    ],
-    "keybindings": [
-      {
-        "command": "workbench.action.chat.open",
-        "key": "ctrl+alt+o",
-        "mac": "cmd+alt+o",
-        "args": {
-          "query": "@oc ",
-          "isPartialQuery": true
-        }
-      },
-      {
-        "command": "workbench.action.chat.open",
-        "key": "ctrl+alt+shift+o",
-        "mac": "cmd+alt+shift+o",
-        "args": {
-          "query": "@oc /dev ",
-          "isPartialQuery": true
-        }
       }
     ],
     "menus": {
-      "commandPalette": [
-        {
-          "command": "opencodeCopilotBridge.worktreeDiff",
-          "when": "false"
-        },
-        {
-          "command": "opencodeCopilotBridge.worktreeOpen",
-          "when": "false"
-        },
-        {
-          "command": "opencodeCopilotBridge.worktreeRemove",
-          "when": "false"
-        },
-        {
-          "command": "opencodeCopilotBridge.retryLast",
-          "when": "false"
-        },
-        {
-          "command": "opencodeCopilotBridge.newChat",
-          "when": "false"
-        }
-      ],
       "editor/title": [
         {
           "command": "opencodeCopilotBridge.quickActions",
@@ -346,21 +153,25 @@
             "markdownDescription": "With `enforceReadOnly`, the tools a read-only turn may use besides reading, searching and the web: MCP tools by OpenCode permission name, `<server>_<tool>` (wildcards allowed, e.g. `jira_get*`). List only tools that do not change anything. A name that would allow a tool that writes, runs commands or starts subagents is left out (logged). Default: the bridge's gitScan. On OpenCode 2 from 2.2.0; 2.0 and 2.1 keep MCP tools inside Code Mode, which read-only turns deny."
           },
           "opencodeCopilotBridge.attachDevToServer": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "With transport 'auto', run /dev as `opencode run --attach <server> --auto` so it reuses the warm managed server (config, plugins and MCP servers already loaded) instead of booting OpenCode every turn. Falls back to a cold run if the server cannot be reached."
           },
           "opencodeCopilotBridge.prewarmServer": {
+            "deprecationMessage": "Retired in 1.0: it started the window's own server for @oc turns, and this build registers no @oc. No effect.",
             "type": "boolean",
             "default": true,
             "description": "Start (or adopt) the managed OpenCode server a few seconds after VS Code starts, so the first @oc message does not wait for its boot (config, plugins, MCP servers). Trusted workspaces only. Transport 'cli' starts no server: it runs one --version in the background instead, to recognise OpenCode 2."
           },
           "opencodeCopilotBridge.toolQuietMs": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "number",
             "default": 600000,
             "description": "While the server reports a tool as RUNNING (a Jira/MCP call, a long build), the run may stay silent this long before it counts as hung. Without it, idleTimeoutMs killed slow MCP calls that were working. 0 uses idleTimeoutMs for everything."
           },
           "opencodeCopilotBridge.busySessionPolicy": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "string",
             "enum": [
               "abort",
@@ -390,6 +201,7 @@
             "description": "Hostname for the managed `opencode serve` instance."
           },
           "opencodeCopilotBridge.serverPort": {
+            "deprecationMessage": "Retired in 1.0: the MCP server always starts its own server on a free port, and this window starts none. No effect.",
             "type": "number",
             "default": 53200,
             "description": "Port for the managed `opencode serve` instance. 53200 by default, reused when a healthy server is already there. 0 picks a free port for a server this window starts and never adopts another listener; a fixed port reuses a healthy server already there."
@@ -415,6 +227,7 @@
             "description": "Model passed to OpenCode as provider/id. Empty: OpenCode picks — a new session starts on its default, and a session keeps the model it last ran on."
           },
           "opencodeCopilotBridge.effort": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "string",
             "default": "",
             "description": "Reasoning effort for every turn: an OpenCode model variant such as low, medium, high, xhigh or max (sent as --variant, or variant on the server). Empty: the model's default. A level the model is known to lack is dropped with a note; effort:<level> at the start of a message sets it for one turn and is refused if the model lacks it."
@@ -433,6 +246,7 @@
             "description": "How long a fetched `opencode models` list stays fresh before it is re-fetched. Within the TTL the cached list is used, so the model picker and autocompaction never wait on a process spawn. Set to 0 to always fetch live."
           },
           "opencodeCopilotBridge.maxHandoffAttempts": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "number",
             "default": 3,
             "description": "Maximum number of models tried in one turn when a run times out (the configured model plus fallbacks). Each attempt is a full run at the full timeout and is billed separately, so this bounds both the worst-case turn length and its cost."
@@ -443,6 +257,7 @@
         "title": "Chat output",
         "properties": {
           "opencodeCopilotBridge.includeChatReferences": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "Pass files attached to the chat request (#file:, drag-drop, \"Add context\") to OpenCode as a context block, and show them as clickable references under the reply."
@@ -453,26 +268,31 @@
             "description": "Expose the read-only gitScan MCP server to Copilot in a trusted local workspace (first folder only). OpenCode needs separate configuration via the gitScan config command."
           },
           "opencodeCopilotBridge.includeEditorSelection": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": false,
             "description": "Also send the active editor's current selection as context. Off by default so nothing is sent that you did not explicitly attach."
           },
           "opencodeCopilotBridge.progressHeartbeatMs": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "number",
             "default": 1000,
             "description": "How often (ms) a silent run is checked for its next elapsed-time line (at 3 s, 10 s, 30 s, 1, 2, 3, 5 and 10 min, then every 5 min), so a slow model does not look frozen. Set to 0 for new lines only when an event arrives."
           },
           "opencodeCopilotBridge.groupProgress": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "Keep a finished thought and the tool steps that ran under it as a collapsed accordion above the answer. Live lines (the running tool, the latest thought, elapsed time) are the same either way and fade when the answer arrives. An accordion is only sent once its steps are done, so Stop never strands a spinner. Hosts without the task-progress overload always use lines."
           },
           "opencodeCopilotBridge.kaomojiBadges": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "Show kaomoji marks in the reply as inline-code pills, on the theme's code background — wherever they appear, except inside code. Progress lines, chips and the log stay plain text."
           },
           "opencodeCopilotBridge.commandAliases": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "object",
             "default": {},
             "additionalProperties": {
@@ -483,29 +303,34 @@
           "opencodeCopilotBridge.statusBar": {
             "type": "boolean",
             "default": true,
-            "description": "Show an OpenCode status bar item with the active session and turn count. Click it for quick actions."
+            "description": "Show an OpenCode status bar item. Click it for quick actions."
           },
           "opencodeCopilotBridge.showThoughtProcess": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "Capture OpenCode's reasoning (via --thinking) and stream it live on the chat progress line. Copilot Chat cannot render collapsible blocks, so the reasoning is never dumped into the chat body."
           },
           "opencodeCopilotBridge.turnFooter": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "One quiet line under each finished answer, as OpenCode's own terminal shows it: time, tokens per second (model time only), time to first token (TTFT), context used and cost."
           },
           "opencodeCopilotBridge.clarifyVaguePrompts": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "Ask for detail instead of spending a run when a prompt is a single bare word with nothing to act on (\"ping\", \"test\"). Only the first message of a session is checked, and never when a file or selection is attached. A \"Run it anyway\" chip is always offered, and sending the same prompt again always runs it."
           },
           "opencodeCopilotBridge.autoCompact": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "Compact (summarize) the session every autoCompactEveryTurns turns once its context is 20k tokens or more, or as soon as it passes 60k tokens or 70% of the model's window. Off (or autoCompactEveryTurns 0): a Compact chip offers it at that size instead."
           },
           "opencodeCopilotBridge.autoCompactEveryTurns": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "number",
             "default": 8,
             "description": "Number of @oc turns between automatic compactions. Set to 0 to disable and rely only on OpenCode's native autocompaction."
@@ -521,6 +346,7 @@
         "title": "Sessions",
         "properties": {
           "opencodeCopilotBridge.sessionScope": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "string",
             "enum": [
               "thread",
@@ -539,6 +365,7 @@
         "title": "Parallel",
         "properties": {
           "opencodeCopilotBridge.autoParallel": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "string",
             "enum": [
               "offer",
@@ -554,11 +381,13 @@
             "description": "When independent read-only steps run as /parallel lanes without typing /parallel. Lanes are separate paid runs."
           },
           "opencodeCopilotBridge.parallelAllowWrite": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": false,
             "description": "Let /parallel lanes use the editing agent. Off by default: concurrent writers in one checkout can overwrite each other. Use scripts/start-parallel-agents.* with git worktrees for parallel edits instead."
           },
           "opencodeCopilotBridge.worktreeDiffMaxMB": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "number",
             "default": 16,
             "description": "Largest git diff, in megabytes, that /worktree reads for its change summary and the Show full diff document. A larger diff is cut short."
@@ -569,16 +398,19 @@
         "title": "Diagnostics",
         "properties": {
           "opencodeCopilotBridge.debugLog": {
+            "deprecationMessage": "Retired in 1.0: it gated the @oc participant's per-delta log lines, and this build registers no @oc. No effect.",
             "type": "boolean",
             "default": false,
             "description": "Write every reasoning and text delta to the OpenCode output channel. The channel keeps everything it is given for the lifetime of the window, so this accumulates the entire token stream of every run. Off by default; tool steps, errors and per-run metrics are always logged regardless."
           },
           "opencodeCopilotBridge.notifyOnCompletion": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "boolean",
             "default": true,
             "description": "Show a notification when a slow OpenCode run finishes and the VS Code window is not focused. Mirrors chat.notifyWindowOnResponseReceived, which VS Code 1.136 added for agent sessions."
           },
           "opencodeCopilotBridge.notifyAfterMs": {
+            "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
             "type": "number",
             "default": 30000,
             "description": "Only notify for runs that took at least this long, in milliseconds. Set to 0 to never notify. Cancelled runs are never announced."

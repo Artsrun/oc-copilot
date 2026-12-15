@@ -53,7 +53,6 @@ const enforce_1 = require("./enforce");
 const compose_1 = require("./compose");
 const agents_1 = require("./agents");
 const chat_boot_1 = require("./chat-boot");
-const chat_1 = require("./chat");
 const followups_1 = require("./followups");
 const format_1 = require("./format");
 const context_markers_1 = require("./context-markers");
@@ -62,7 +61,6 @@ const commands_registry_1 = require("./commands-registry");
 const worktree_1 = require("./worktree");
 const git_scan_mcp_1 = require("./git-scan-mcp");
 const oc_mcp_1 = require("./oc-mcp");
-const LOCAL_NOTICE_KEY = "opencode.localSessionNotice";
 function activate(context) {
     (0, host_1.setExtensionContext)(context);
     const channel = vscode.window.createOutputChannel("OpenCode");
@@ -71,34 +69,7 @@ function activate(context) {
     for (const problem of (0, followups_1.followupsProblems)()) {
         core_1.logChannel.appendLine(`followups.json: ${problem}`);
     }
-    (0, session_1.setParticipantProblem)("");
-    try {
-        context.subscriptions.push(participant(context, session_1.PARTICIPANT_ID, chat_1.handleChat));
-    }
-    catch (err) {
-        (0, session_1.setParticipantProblem)(err instanceof Error ? err.message : String(err));
-    }
-    const problem = (0, session_1.getParticipantProblem)();
-    core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] chat harness: VS Code ${vscode.version ?? "?"} · ${(0, session_1.harnessNote)()}${problem ? ` · @oc not registered: ${problem}` : ""}`);
-    if (problem) {
-        void vscode.window.showWarningMessage?.("OpenCode: this VS Code offers no chat participants, so @oc cannot run. The palette commands and gitScan still work; OpenCode: Diagnose says why.");
-    }
-    else {
-        const local = (0, session_1.localSessionProblem)();
-        if (local && context.globalState?.get(LOCAL_NOTICE_KEY) !== local) {
-            void context.globalState?.update(LOCAL_NOTICE_KEY, local);
-            void vscode.window.showWarningMessage?.(`OpenCode: ${local}, and @oc answers only there. Turn the setting on, or see OpenCode: Diagnose.`, "Open Settings")?.then((pick) => pick && vscode.commands.executeCommand("workbench.action.openSettings", "chat.editor.localAgent.enabled"));
-        }
-        else if (!local && context.globalState?.get(LOCAL_NOTICE_KEY)) {
-            void context.globalState?.update(LOCAL_NOTICE_KEY, undefined);
-        }
-        try {
-            context.subscriptions.push(participant(context, session_1.INLINE_PARTICIPANT_ID, (r, c, s, t) => (0, chat_1.handleChat)(r, c, s, t, { inline: true })));
-        }
-        catch (err) {
-            core_1.logChannel.appendLine(`inline @oc unavailable: ${err instanceof Error ? err.message : String(err)}`);
-        }
-    }
+    core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] VS Code ${vscode.version ?? "?"} · ${(0, session_1.harnessNote)()} · no @oc chat participant in this build: OpenCode reaches Copilot as MCP tools (OpenCode: Copy MCP Config for Copilot)`);
     (0, commands_registry_1.registerCommands)(context);
     (0, git_scan_mcp_1.registerGitScan)(context);
     try {
@@ -107,22 +78,7 @@ function activate(context) {
     catch (err) {
         core_1.logChannel.appendLine(`MCP server unavailable: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const prewarm = setTimeout(() => void (0, agents_1.prewarmFolder)(), net_1.PREWARM_DELAY_MS);
-    prewarm.unref?.();
-    context.subscriptions.push({ dispose: () => clearTimeout(prewarm) });
 }
-const participant = (context, id, handler) => {
-    const chat = vscode.chat.createChatParticipant(id, handler);
-    chat.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icon.png");
-    chat.followupProvider = {
-        provideFollowups: (result) => (0, chat_boot_1.followupsFor)((result?.metadata ?? {}))
-    };
-    const feedback = chat.onDidReceiveFeedback;
-    if (feedback) {
-        context.subscriptions.push(feedback((e) => core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] turn feedback: ${e.kind}`)));
-    }
-    return chat;
-};
 exports.__test = {
     copilotConfigNote: oc_mcp_1.copilotConfigNote,
     resolveExecutable: proc_1.resolveExecutable,

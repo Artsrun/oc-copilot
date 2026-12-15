@@ -64,8 +64,10 @@ flowchart LR
 
 ## Prewarm
 
-`onStartupFinished` activates the extension, and `PREWARM_DELAY_MS` (3 s) later
-`prewarmFolder` runs: trusted workspace, `prewarmServer` on. It starts or adopts
+Until 1.0.0-beta.1, `onStartupFinished` activated the extension, and `PREWARM_DELAY_MS` (3 s) later
+`prewarmFolder` ran: trusted workspace, `prewarmServer` on. Activation schedules none now
+(no chat turn of the window would use the server); `prewarmFolder` stays for the chat
+layer and its checks (`PV`). It starts or adopts
 the server (`prewarmServer`), then reads the folder's agent list (`listAgents`).
 That read is not idle: on 2.x a folder's MCP servers start with its first request
 and their tools reach a turn 0.5–1 s later, and below 2.2.0 it settles the staged

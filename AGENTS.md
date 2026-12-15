@@ -8,11 +8,22 @@ shipped a defect. The source cites sections by number (`src/proc.ts` → §2 rul
 
 ## §1 · What this is, and the map
 
-A VS Code extension: the `@oc` chat participant, running a local OpenCode
-agent behind it — one OpenCode session per Copilot chat thread — and the same
-engine as MCP tools for a client with no chat participants (the Copilot
-harness). No framework, no bundler, no test runner: plain TypeScript → `out/`,
-plain Node for the suite.
+A VS Code extension, from 1.0.0-beta.1 with **no `@oc` chat participant**: a local
+OpenCode agent behind MCP tools for a client with no chat participants (the Copilot
+harness), the palette commands that set it up, and the read-only gitScan server. The
+engine under both is the one the participant ran on. No framework, no bundler, no test
+runner: plain TypeScript → `out/`, plain Node for the suite.
+
+**The participant is off (1.0.0-beta.1), and its removal is staged.** The manifest
+contributes no chat participant, keybinding, API proposal or participant activation
+event, and `activate()` registers none and schedules no prewarm. The chat layer
+(`chat.ts` and what it imports) is still compiled and nearly every suite group drives
+it: the suite stands in for the host (`standIn`, after `activate()`), and the retired
+manifest declaration lives in `scripts/fixtures/chat-participants.json`
+(`chatParticipantsDecl`). Its commands stay registered, undeclared, for its buttons.
+Chat-only settings are marked deprecated in the manifest. Same rule as OpenCode 1's: never
+delete a chat module while a check still drives it; port the group to the engine, then
+delete.
 
 **OpenCode 1 is deprecated (0.0.243).** It runs, and a window says so once after a
 finished 1.x turn (`openCode1Deprecation`, `OD`). The removal is staged: the suite's
@@ -49,7 +60,7 @@ before its green was trusted.
 | `src/oc-api.ts` | **Every server request**: `api(base)` is the route set of the major `base` named — 1.x, or 2.x's `/api` with `opencode2` (Basic auth, `location`, the async prompt awaited on its own run's events) — `safeSessionId`, `sessionPath`, `sessionRoot`. Callers speak 1.x's shapes. |
 | `src/v2-events.ts` | **OpenCode 2's event stream read as 1.x events** (`v2Translator`, stateful per stream; `shell`→`bash`, `subagent`→`task`), plus `v2.delivered` / `v2.compaction`, which only `oc-api` reads. Leaf. |
 | `src/net.ts` | Bounded HTTP, the managed `opencode serve`, shared SSE demux by session id, the not-OpenCode-1 refusal (`markNotOpenCode1`, `openCode1Refusal`), the data-folder refusal (`noteDataFolderClash`, `dataFolderRefusal`: a 1.x on a folder OpenCode 2 created), `plainError` (stderr without colour codes) and the CLI identity check (`ensureCliIdentity`: one `--version` per executable file). |
-| `src/session.ts` | Session state per chat thread (`threadSession`), the chat's last worktree (`threadWorktree`), handoff chain and the way back after one, completion toasts, status bar, what the host's harness allows (`harnessNote`, `getParticipantProblem`, `localSessionProblem`). |
+| `src/session.ts` | Session state per chat thread (`threadSession`), the chat's last worktree (`threadWorktree`), handoff chain and the way back after one, completion toasts, status bar, what the host's harness settings say (`harnessNote`). |
 | `src/proc.ts` | Spawning: shim resolution (`~/` paths too), `cmd.exe` quoting, `killTree`, `PWD = cwd`, `dataHomeEnv` (`XDG_DATA_HOME` from `dataHome`), `otlpEndpoint` (`OTEL_EXPORTER_OTLP_ENDPOINT`: the setting, `off`, or the host's), `runCapture` (a short command's output), `executableStamp` (the files a name runs, as they are on disk). §2 rule 3. |
 | `src/models.ts` | Model catalog (server `GET /config/providers`, else `opencode models --verbose`), names, variant names, cache tiers, the picker, `writeModelPin`, short names, `modelResolver` (one forced refetch per turn), `effortFor` / `higherEffort`, `contextNote`. |
 | `src/agents.ts` | Which agent a read-only turn runs as: `planAgent`, only once OpenCode lists it. A server's list carries each agent's own `permission` rules. `prewarmFolder`: the server, then the folder's agent list. |
@@ -59,8 +70,8 @@ before its green was trusted.
 | `src/natural.ts` | Answer-derived chips: the agent's own offer or either/or, a named step 1, a review's findings by severity (`findingsOf`: headings, item tags, a Severity column, `<li>`), the file it edited, failing tests, Dig deeper — or nothing. `laneItems` is the lanes rule for the chip and for `autoParallel: auto`. |
 | `src/core.ts` | **The foundation, and the engine's one seam to its host**: imports nothing local and no `vscode`. `setHost` (a host's `Settings`, folder, trust and state), `config()`, `hostFolder`, `hostTrusted`, `hostState`, `logChannel`, `Cancel` (Stop as the engine reads it), text helpers, `untilStop`, `underRoot` (a file's path under a root, links resolved). |
 | `src/host.ts` | **VS Code as the engine's host**: installs itself with `setHost` when it loads (workspace configuration, the chosen folder, workspace trust, `globalState`); `extensionContext`, `vsConfig` (the whole configuration: `inspect`, `update`), the status bar (`setStatus`), folder resolution (`resolveFolder`, `relTo`, `rememberFolder`). |
-| `src/extension.ts` | `activate()` (panel and inline participant, each guarded; commands and gitScan register regardless; the one warning when `@oc` cannot run or Local is hidden), the `__test` handle, `deactivate()`. |
-| `src/commands.ts`, `commands-registry.ts` | Palette commands, worktree buttons, config listener. |
+| `src/extension.ts` | `activate()` (the palette commands, gitScan and the MCP server; no participant and no prewarm since 1.0), the `__test` handle, `deactivate()`. |
+| `src/commands.ts`, `commands-registry.ts` | Palette commands (Quick Actions holds no chat item), config listener; the chat layer's own commands (worktree buttons, new chat, sessions, compose) stay registered and undeclared. |
 | `src/worktree.ts`, `chat-worktree.ts` | `/worktree`: git via `execFile`, an isolated dev run from HEAD (the uncommitted count is said); a follow-up in the same chat continues its worktree and session (`reopenWorktree` checks what the metadata names); its turns read `model:`, `effort:`, attachments and the vague-prompt gate as a chat turn does, and `/session` and `/compact` reach its session (`threadWorktree`). OpenCode: Worktrees lists them (`listWorktrees`, `pickWorktree` in `commands.ts`); Show full diff is `vscode.changes` with the base side from a read-only `ocb-base:` provider (`changedFiles`, `baseText`). |
 | `src/format.ts`, `metrics.ts`, `prompt.ts` | Metrics → markdown; run types; timeouts and vague-prompt detection. |
 | `src/context-markers.ts` | Host-free context vocabulary shared by the producer and leak gate. |
@@ -566,15 +577,12 @@ history belongs in `CHANGELOG.md`, not in the source.
 - **A task result carries no cost or tokens** (OpenCode #47822): a subagent's
   spend is read from its own session's `message.updated` (`SC`).
 - **The Copilot harness has no chat participants** (VS Code 1.142+; the API
-  is "deprecated", kept for Local sessions). `@oc` answers in a Local
-  session only, and VS Code's docs give Local an end: "will be removed in
-  February 2027" (1.146 notes, 2026-11-11; REFS 0.0.239). Registering it can throw on a host without the API, so it is
-  guarded: activation must still register the commands and gitScan, and
-  Diagnose names the harness settings (`harnessNote`, `getParticipantProblem`, `HR`).
-  With `chat.editor.localAgent.enabled` false VS Code offers no Local session
-  (1.144.0 bundle), Send stays disabled and no turn of ours runs: activation says
-  so once, outside chat (`localSessionProblem`). Nightly, `api-watch.yml` fails
-  when `createChatParticipant` gains `@deprecated` or this code stops typechecking.
+  is "deprecated", kept for Local sessions), and VS Code's docs give Local an end:
+  "will be removed in February 2027" (1.146 notes, 2026-11-11; REFS 0.0.239). So 1.0
+  registers none: a host with or without the API activates the same way, with no
+  warning, and Diagnose names the harness settings (`harnessNote`, `HR`). The
+  nightly `api-watch.yml` still checks the participant API the chat layer was built
+  on; it means nothing for the shipped extension.
 - **A quick pick filters its list by what is typed** — the composer's model
   items are `alwaysShow`, or typing a task would hide every model.
 - **The engine's `Cancel` is VS Code's token, late listeners included**: a
@@ -637,8 +645,9 @@ history belongs in `CHANGELOG.md`, not in the source.
 
 Every capability the README states is tagged `<!-- claim:id -->` and anchored by
 `claim:id` in a comment beside the code; gate 4 fails on a tag with no anchor.
-Current: `worktrees`, `worktree-command`, `inline-participant`, `model-names`,
-`parallel-models`, `command-aliases`, `sessions`, `parallel-composer`,
-`file-links`, `effort`, `auto-parallel`, `lane-agents`, `read-only-subagents`,
-`prewarm-server`, `git-scan`, `chip-backoff`, `opencode-1-only`,
-`enforced-read-only`, `opencode-2-api`, `mcp-tools`.
+Current: `worktrees`, `read-only-subagents`, `git-scan`, `opencode-1-only`,
+`enforced-read-only`, `opencode-2-api`, `mcp-tools`. 1.0.0-beta.1 dropped the chat
+claims (`worktree-command`, `inline-participant`, `model-names`, `parallel-models`,
+`command-aliases`, `sessions`, `parallel-composer`, `file-links`, `effort`,
+`auto-parallel`, `lane-agents`, `prewarm-server`, `chip-backoff`) with their README
+text; their anchors stay in the code while the chat layer does.

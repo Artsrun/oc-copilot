@@ -66,10 +66,10 @@ flowchart LR
 
 | Risk | Why it matters |
 | --- | --- |
-| Participant API deprecated | The biggest one. VS Code's Copilot harness has no participants, and from 1.142 it is progressively the default for new chats; the API stays for Local, which VS Code's docs say "will be removed in February 2027" (1.146 notes), and a managed policy can already disable Local. `@oc` then cannot run at all (page 8). No `@deprecated` tag yet: `api-watch.yml` fails the day one appears |
+| Participant API deprecated | Was the biggest one, and is why 1.0.0-beta.1 registers no participant. VS Code's Copilot harness has none, and from 1.142 it is progressively the default for new chats; the API stays for Local, which VS Code's docs say "will be removed in February 2027" (1.146 notes), and a managed policy can already disable Local. `@oc` could not run at all after that (page 8). What it costs now is the chat front end, not a dependency; `api-watch.yml` still watches the API the chat layer was written against |
 | Undocumented OpenCode behaviour | Pinned to the measured ranges (`TESTED_OPENCODE`, `TESTED_OPENCODE2` in `net.ts`): `?directory=` semantics, message-vs-session ids, fork dropping permission rules, session rules that only append, attach kill not stopping the run. A server outside a range earns one line saying so; nothing negotiates, so an update can still break it |
 | OpenCode 2 | On by default since 0.0.238, with `opencode2: false` as the way out. 1.x cannot open a folder 2.x created (`dataHome`). The probes (to 2.3.2) use a scripted model: REFS has no real-model run on it, and a large 1.x folder's import is not measured |
-| Proposed API | `chatParticipantAdditions` blocks Marketplace publishing and needs cast hacks that rot as the API stabilises; only inline chat depends on it, and on stable it needs the runtime flag |
+| Proposed API | Gone in 1.0.0-beta.1: `chatParticipantAdditions` was only the inline participant's, it blocked Marketplace publishing and needed cast hacks that rot as the API stabilises |
 | Windows weight | `proc.ts` is dominated by `cmd.exe` workarounds. The gate runs on Windows in CI, the nightly probes on Linux only. The first real-binary run on Windows was 0.0.236: 21 of 22, one control row (REFS) |
 | Big modules | `runs.ts` (0.0.203), `chat-boot.ts` (0.0.204) and `handleChat` (0.0.205) were split; `net.ts`, `context.ts` and `chat-turn.ts` are the largest now (`wc -l src/*.ts`). The suite's `LY` checks the layering has no cycle |
 | Heuristic streaming | `emitKeyedDelta` guesses ids when parts lack them; duplicate or lost text is possible |
@@ -94,18 +94,19 @@ Done, and kept for the record:
    ACP stays a probe (`scripts/probe-acp.js`), and no chat turn uses it.
 7. **Say what the harness hides.** 0.0.231 and 0.0.235: Diagnose rows, a warning
    outside chat, activation that survives the API going.
+8. **Drop the participant, and the proposed-API stance with it; try a separate front
+   end.** 1.0.0-beta.1: no `@oc`, no proposal, and OpenCode's MCP tools as the way in
+   (page 8). The chat layer stays compiled until the suite no longer drives it.
 
 Open:
 
-8. **Decide the proposed-API stance:** sideloaded VSIX only, or wait.
 9. **Prove `opencode2` on by default (0.0.238).** Still to measure: a real model, macOS
    and Windows by hand on 2.2.5, and a large 1.x folder's import. The steps for
    the first three are task 1 of [local-agent.md](../local-agent.md).
-10. **Freeze the participant to bug fixes**, awaiting Jan's answer (CHANGELOG 0.0.235).
-11. **Try a separate front end** before Local goes, which VS Code's docs now date:
-    February 2027. An Agent Host Protocol host, or an MCP server Copilot's agent
-    calls. Neither has been run (REFS, *Agent Host Protocol* and 0.0.239); the
-    two measurements are task 2 of [local-agent.md](../local-agent.md).
+10. **Run the MCP route inside a Copilot-harness chat**, the measurement the README's
+    beta still lacks: task 2 of [local-agent.md](../local-agent.md).
+11. **Remove the chat layer**: port the suite's groups to the engine, then delete the
+    modules (AGENTS.md, §1).
 
-(°ロ°) Items 8 to 11 change code, the suite or the gate, so each needs a version
+(°ロ°) Items 9 to 11 change code, the suite or the gate, so each needs a version
 bump and a green `npm run ship`.

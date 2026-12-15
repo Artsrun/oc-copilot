@@ -5,6 +5,56 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## 1.0.0-beta.1: no `@oc` participant; what a plain pre-release version does (2026-12-12)
+
+**Dated 2026-12-12.** Windows 11, Node 22.23.2, `@vscode/vsce` 4.0.0, VS Code 1.150.0, OpenCode
+v2.3.0 (the machine's own npm-global install).
+
+**What ran.** `npm run ship`: `ALL GATES GREEN`, `ALL 1453 CHECKS PASSED`. The VSIX
+(`1.0.0-beta.1`, 54 files, 195.91 KB) installed into an isolated VS Code 1.150.0 profile
+(own `--user-data-dir` and `--extensions-dir`; the machine's own install untouched): the
+extension activated on `onStartupFinished`, its output channel logged `no @oc chat participant
+in this build` and `MCP server 1.0.0-beta.1 copied … (46 files)`, and the exthost log held no
+warning or error for it. The copied server's `--selftest` named `opencode v2.3.0` and the tools
+`opencode_ask`, `opencode_wait`, `opencode_cancel` (no `opencode_dev` without `--dev`).
+`node scripts/probe-mcp.js <opencode.exe>` against the real 2.3.0 with the scripted model, on
+`out/` of this build: `ALL 19 ROWS AS EXPECTED` (read-only enforced and verified; shell, `explore`
+and `general` writes absent; a file outside the folder and `.env` refused; the `--dev` control
+`CREATED`; a long run handed back as a job; `opencode_cancel` and the client's own cancel stop it).
+
+**The version string.** `vsce ls` and `vsce package` accept `1.0.0-beta.1` (54 files, 195.91 KB).
+`@vscode/vsce/out/publish.js:269` throws "The VS Marketplace doesn't support prerelease
+versions" for it (read, not run: no token). So the VSIX is for a local install; a Marketplace
+pre-release would be a plain `x.y.z` with `--pre-release` (VS Code's docs recommend an odd
+minor), a different version.
+
+**Which settings are retired.** Each of the manifest's 46 keys was matched against the
+`config().get("key"…` reads in `src/`: 25 are read only by the chat layer or steer only it
+(`attachDevToServer`, `prewarmServer`, `toolQuietMs`, `busySessionPolicy`, `effort`,
+`maxHandoffAttempts`, `includeChatReferences`, `includeEditorSelection`, `progressHeartbeatMs`,
+`groupProgress`, `kaomojiBadges`, `commandAliases`, `showThoughtProcess`, `turnFooter`,
+`clarifyVaguePrompts`, `autoCompact`, `autoCompactEveryTurns`, `sessionScope`, `autoParallel`,
+`parallelAllowWrite`, `worktreeDiffMaxMB`, `notifyOnCompletion`, `notifyAfterMs`) or are
+overridden for the MCP server: `serverPort` is forced to 0 and `transport` to `server`
+(`FORCED` in `oc-mcp-server.ts`), and `debugLog` gates only the CLI runner's delta lines
+(AGENTS.md). `transport` stays declared: `models.ts` still reads it for the model list.
+`fallbackModels` stays too: the model list's last tier reads it. Deleting a setting while chat
+code still reads it fails `BE` (read in code, not declared), so the chat code is why they stay.
+
+**Why the chat code stays.** Nearly every suite group drives `handleChat`; with the manifest
+declaration gone and no registration, the suite stands in for the host (`standIn`) and reads
+the retired declaration from `scripts/fixtures/chat-participants.json`. First run after the
+change: `ALL 1453 CHECKS PASSED`, with the `IL`, `HR`, `QA`, `NS` and `PV` groups rewritten to
+the new facts (activation registers none, warns about nothing, schedules no prewarm; Quick
+Actions holds no chat item; the chat commands stay registered and undeclared).
+
+**Not measured:** the Copilot harness calling the tools (the README's beta caveat stands;
+`docs/local-agent.md` task 2), a window with GitHub Copilot Chat installed, and macOS or Linux.
+`scripts/update.js` ignores a ledger line whose version is not `x.y.z` (its `/^\d+\.\d+\.\d+$/`),
+so a recorded `1.0.0-beta.1` would not install through it; `code --install-extension` does.
+
+---
+
 ## out/ on Windows: every build read as 46 modified files (2026-12-07)
 
 **Dated 2026-12-07.** From the owner's Windows machine (git 2.37.2.windows.2, `core.autocrlf`

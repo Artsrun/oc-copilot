@@ -34,9 +34,6 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OWN_PARTICIPANTS = exports.INLINE_PARTICIPANT_ID = exports.PARTICIPANT_ID = void 0;
-exports.setParticipantProblem = setParticipantProblem;
-exports.getParticipantProblem = getParticipantProblem;
-exports.localSessionProblem = localSessionProblem;
 exports.harnessNote = harnessNote;
 exports.getActiveSession = getActiveSession;
 exports.setActiveSession = setActiveSession;
@@ -56,17 +53,6 @@ const host_1 = require("./host");
 exports.PARTICIPANT_ID = "opencodeCopilotBridge.chat";
 exports.INLINE_PARTICIPANT_ID = "opencodeCopilotBridge.inline";
 exports.OWN_PARTICIPANTS = new Set([exports.PARTICIPANT_ID, exports.INLINE_PARTICIPANT_ID]);
-let participantProblem = "";
-function setParticipantProblem(problem) {
-    participantProblem = problem;
-}
-function getParticipantProblem() {
-    return participantProblem;
-}
-function localSessionProblem() {
-    const enabled = vscode.workspace.getConfiguration?.("chat")?.get("editor.localAgent.enabled");
-    return enabled === false ? "chat.editor.localAgent.enabled is off, so VS Code offers no Local chat session" : "";
-}
 function harnessNote() {
     const chat = vscode.workspace.getConfiguration?.("chat");
     const read = (key) => {
@@ -167,7 +153,7 @@ function refreshStatus(cwd, context) {
     }
     const head = state.id
         ? `Session \`${state.id}\` · ${state.turns} turn(s)`
-        : "No active OpenCode session yet";
+        : "OpenCode bridge";
     (0, host_1.setStatus)(parts.join(" · "), `${head}\nClick for OpenCode actions`, false);
 }
 function handoffChain(model, fallbacks) {

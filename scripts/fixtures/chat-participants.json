@@ -1,0 +1,42 @@
+[
+  {
+    "id": "opencodeCopilotBridge.chat",
+    "name": "oc",
+    "fullName": "OpenCode Copilot Bridge",
+    "description": "One ongoing OpenCode session. Describe the task (plan, the default agent), or use /dev /parallel /worktree /sessions /compact /btw /undo /new /model /help, or dev:, model:id inline.",
+    "isSticky": true,
+    "commands": [
+      { "name": "ping", "description": "Connectivity check — no model call, no cost" },
+      { "name": "env", "description": "Config, plugins, hooks, MCP servers, commands and skills OpenCode has loaded" },
+      { "name": "plan", "description": "Read-only planning agent (the default) — use it to leave a sticky /dev" },
+      { "name": "dev", "description": "Editing agent — may write files" },
+      { "name": "parallel", "description": "Run independent lanes at once — separate them with |, ;; or a --- line" },
+      { "name": "session", "description": "Session id, turns, totals" },
+      { "name": "stop", "description": "Stop a run still going on the server" },
+      { "name": "worktree", "description": "Editing agent in its own git worktree + branch; follow-ups in this chat continue it — your checkout is untouched" },
+      { "name": "new", "description": "Start a fresh OpenCode session" },
+      { "name": "compact", "description": "Summarise this chat's OpenCode session now — one model pass" },
+      { "name": "btw", "description": "A side question answered from this chat's session — nothing is added to it (OpenCode 2)" },
+      { "name": "undo", "description": "Take your last message out of the session, its file changes too (OpenCode 2)" },
+      { "name": "redo", "description": "Put back what /undo took out, one message at a time (OpenCode 2)" },
+      { "name": "model", "description": "Show or change the model chain" },
+      { "name": "sessions", "description": "This folder's OpenCode sessions — continue, fork, close or delete one" },
+      { "name": "help", "description": "Show every command and prefix" }
+    ]
+  },
+  {
+    "id": "opencodeCopilotBridge.inline",
+    "name": "oc",
+    "fullName": "OpenCode Copilot Bridge",
+    "description": "Ask OpenCode about this file — the selection (or cursor line) goes with the prompt.",
+    "locations": ["editor"],
+    "commands": [
+      { "name": "plan", "description": "Read-only planning agent (the default) — use it to leave a sticky /dev" },
+      { "name": "dev", "description": "Editing agent — may write files" },
+      { "name": "session", "description": "Session id, turns, totals" },
+      { "name": "stop", "description": "Stop a run still going on the server" },
+      { "name": "new", "description": "Start a fresh OpenCode session" },
+      { "name": "help", "description": "Show every command and prefix" }
+    ]
+  }
+]

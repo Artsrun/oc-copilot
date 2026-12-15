@@ -23,30 +23,9 @@ export const PARTICIPANT_ID = "opencodeCopilotBridge.chat";
 export const INLINE_PARTICIPANT_ID = "opencodeCopilotBridge.inline";
 export const OWN_PARTICIPANTS: ReadonlySet<string> = new Set([PARTICIPANT_ID, INLINE_PARTICIPANT_ID]);
 
-// VS Code's Copilot harness has no chat participants (1.142+, "Chat participant
-// (deprecated)"): @oc answers in a Local session only, and a host that
-// drops the API throws at registration. Empty while @oc is registered (HR).
-let participantProblem = "";
-
-export function setParticipantProblem(problem: string): void {
-    participantProblem = problem;
-}
-
-export function getParticipantProblem(): string {
-    return participantProblem;
-}
-
-// Why VS Code offers no Local session here, or "". The 1.144.0 bundle shows the
-// Local target while `chat.editor.localAgent.enabled` is not false (its default is
-// true, experiment-controlled). Managed sandbox or permissions settings disable it
-// too; this check does not read those (HR).
-export function localSessionProblem(): string {
-    const enabled = vscode.workspace.getConfiguration?.("chat")?.get<unknown>("editor.localAgent.enabled");
-    return enabled === false ? "chat.editor.localAgent.enabled is off, so VS Code offers no Local chat session" : "";
-}
-
-// The host's own harness settings, read only: whether a new chat starts where
-// @oc can answer. "unset" before VS Code 1.142 named them.
+// The host's own harness settings, read only, for Diagnose and the log. The Copilot
+// harness has no chat participants (VS Code 1.142+), which is why 1.0 registers none.
+// "unset" before VS Code 1.142 named them.
 export function harnessNote(): string {
     const chat = vscode.workspace.getConfiguration?.("chat");
     const read = (key: string): string => {
@@ -219,7 +198,7 @@ export function refreshStatus(cwd?: string, context?: string): void {
     }
     const head = state.id
         ? `Session \`${state.id}\` · ${state.turns} turn(s)`
-        : "No active OpenCode session yet";
+        : "OpenCode bridge";
     setStatus(parts.join(" · "), `${head}\nClick for OpenCode actions`, false);
 }
 

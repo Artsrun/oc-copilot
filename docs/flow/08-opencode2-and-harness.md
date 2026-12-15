@@ -91,47 +91,40 @@ new `dataHome`. `dataHome` is `XDG_DATA_HOME` for every process the bridge start
 (`dataHomeEnv`); changing it stops the managed server and forgets the clash
 (`forgetDataFolderClash`). See `docs/data-folder-design.md`.
 
-## (◕‿◕) Where `@oc` can answer
+## (◕‿◕) Where `@oc` can answer: nowhere, since 1.0.0-beta.1
 
 VS Code 1.142 started moving new chats to the Copilot harness, which has no chat
 participants. The API is documented as deprecated, kept for Local sessions, and
-the docs give Local an end: "will be removed in February 2027" (1.146 notes).
+the docs give Local an end: "will be removed in February 2027" (1.146 notes). So
+1.0.0-beta.1 registers no participant, and a host with the API and one without it
+activate the same way.
 
 ```mermaid
 flowchart TD
   classDef host fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
   classDef bridge fill:#ffedd5,stroke:#ea580c,color:#7c2d12
-  classDef stop fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
   classDef off fill:#f3f4f6,stroke:#9ca3af,color:#6b7280,stroke-dasharray: 4 3
 
   A(["activate"]):::bridge
-  T{{"(・ω・)? createChatParticipant throws?"}}:::bridge
-  W1["(°ロ°) one warning: @oc cannot run; getParticipantProblem"]:::stop
-  L{{"(・ω・)? localSessionProblem: chat.editor.localAgent.enabled false?"}}:::bridge
-  W2["(°ロ°) one warning outside chat, Open Settings, remembered per reason"]:::stop
-  IN["inline participant, guarded: needs the proposal"]:::bridge
-  REG["registerCommands, registerGitScan, prewarm: always"]:::bridge
+  REG["registerCommands, registerGitScan, registerOcMcp: always"]:::bridge
   LOG["log line and Diagnose rows: harnessNote"]:::off
-  H(["(・o・) a Local session reaches handleChat"]):::host
+  H(["(・o・) Copilot's agent calls the MCP tools"]):::host
 
-  A --> T
-  T -->|yes| W1 --> REG
-  T -->|no| L
-  L -->|yes| W2 --> IN
-  L -->|no| IN
-  IN --> REG --> LOG
+  A --> REG --> LOG
   REG --> H
 ```
 
-- **Why outside chat:** with Local hidden, Send stays disabled for `@oc` and
-  no turn of ours runs, so no reply could say it.
-- **Not read:** managed sandbox or permission settings also disable Local;
-  `localSessionProblem` looks only at the one setting.
+- **No participant, no prewarm:** the manifest declares no chat participant, keybinding,
+  API proposal or participant activation event, and activation schedules no server
+  start: nothing in the window would use it.
+- **The chat layer is still compiled:** `handleChat` and what it imports stay until no
+  suite group drives them (AGENTS.md, §1); the suite registers the handlers itself.
 - **The watch:** `api-watch.yml` runs `scripts/check-vscode-api.js` nightly. It fails
-  when `vscode.d.ts` on main drops or marks `@deprecated` any of what the extension
-  implements, then typechecks against the newest `@types/vscode`.
+  when `vscode.d.ts` on main drops or marks `@deprecated` any of what the chat layer
+  implements, then typechecks against the newest `@types/vscode`. It no longer guards
+  anything that ships.
 
-## (・o・) The way in without a participant: MCP tools (alpha)
+## (・o・) The way in without a participant: MCP tools (beta)
 
 The Copilot harness calls MCP tools, and reads the user's own `mcp-config.json` for
 them. `oc-mcp-server.ts` is the engine as a stdio server in a process of its own:
