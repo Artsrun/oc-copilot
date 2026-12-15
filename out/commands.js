@@ -75,7 +75,7 @@ async function diagnose() {
     const failed = (0, net_1.lastServeFailure)();
     let serverState = (0, net_1.dataFolderRefusal)(executable)
         ? `${(0, followups_1.mark)("fail")} cannot start: OpenCode 1 cannot open its data folder, which OpenCode 2 created (README, *OpenCode 2*)`
-        : failed ? `${(0, followups_1.mark)("warn")} not running — the last start failed: ${failed.replace(/\|/g, "\\|")}` : "not running (started on demand)";
+        : failed ? `${(0, followups_1.mark)("warn")} not running — the last start failed: ${failed.replace(/\|/g, "\\|")}` : "none in this window: the MCP server starts its own OpenCode server when a tool runs";
     const serverBase = (0, net_1.knownServerBase)();
     if (serverBase) {
         try {
@@ -85,13 +85,11 @@ async function diagnose() {
                 : `${(0, followups_1.mark)("warn")} responded, unhealthy`;
         }
         catch {
-            serverState = `not running on ${serverBase} (started on demand)`;
+            serverState = `not running on ${serverBase}`;
         }
     }
     lines.push(row("server", serverState));
-    lines.push(row("transport", settings.get("transport", "auto")));
     lines.push(row("model", settings.get("model", "").trim() || "_(OpenCode default)_"));
-    lines.push(row("fallbackModels", (settings.get("fallbackModels", []) ?? []).join(", ") || "_none_"));
     lines.push(row("timeoutMs", settings.get("timeoutMs", 0) > 0
         ? String(settings.get("timeoutMs", 0))
         : "0 — _no wall-clock cap; idleTimeoutMs is the only cap armed_"));

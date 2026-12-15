@@ -4,7 +4,7 @@
 planning or a change to a local OpenCode and gets its answer back. This build has **no
 `@oc` chat participant**: VS Code's Copilot harness has none, and VS Code's documentation
 says the Local chat that still offers participants "will be removed in February 2027".
-`@oc` is the 0.0.x line (last release 0.0.251).
+`@oc` is the 0.0.x line (last version 0.0.251).
 
 1. **The VS Code extension** — sets the tools up (**OpenCode: Copy MCP Config for
    Copilot**), checks them (**OpenCode: Diagnose**) and offers the read-only gitScan
@@ -24,10 +24,14 @@ npm install && npm run compile
 code --extensionDevelopmentPath .
 ```
 
+Or install a built VSIX: `code --install-extension dist/opencode-copilot-bridge-<version>.vsix`
+(a pre-release version, which the Marketplace refuses and `scripts/update.js` does not
+install).
+
 Run **OpenCode: Copy MCP Config for Copilot**, merge what it copies into
 `~/.copilot/mcp-config.json`, and start a new Copilot chat: the agent now has
 `opencode_ask` (read-only research and planning) and, if you opt in, `opencode_dev`
-(edits). Every setup step is in [the next section](#opencode-in-the-copilot-harness-mcp-tools-beta).
+(edits). Every setup step is in [the section below](#opencode-in-the-copilot-harness-mcp-tools-beta).
 
 It runs on **OpenCode 2** (`@opencode/cli`); OpenCode 1 still works but is deprecated
 (see [OpenCode 2](#opencode-2)). The default agent is the read-only **plan** agent — read-only by permission in
@@ -93,7 +97,10 @@ the entry uses VS Code's own runtime.
   `"--folder", "<path>"` (repeatable) to `args`.
 - **Settings.** The server reads the bridge's settings as you set them in **User**
   settings; a workspace's values never reach it. It always starts an OpenCode
-  server of its own, and stops it when the client closes it.
+  server of its own, and stops it when the client closes it. A setting that shapes that
+  server applies when the server next starts one: restart the MCP server after
+  changing `executable`, `dataHome`, `otlpEndpoint` or the read-only rules (see
+  *Settings*).
 - **Cost.** Copilot's model reads the prompt and the answer; OpenCode's model does
   the work. Two models are paid for a delegated task.
 - **Not there yet:** `effort`, worktrees and parallel lanes, streaming into the chat.
@@ -119,7 +126,7 @@ client sent, with the protocol version it named.
   after the prompt was written is `failed` and names its `sessionId`, so the client
   can go on in that session; `refused` means nothing was sent.
 - **The folder a call names is the folder it works in**: every request to
-  OpenCode's server is scoped to it (`?directory=`).
+  OpenCode's server is scoped to it.
 - **The model is yours or OpenCode's**: the call's `model`, else the `model`
   setting; with neither, OpenCode keeps a session on the model it last ran.
 - **Windows**: a sibling `opencode.exe` is preferred over the `.cmd` shim, else
@@ -394,9 +401,8 @@ All under `opencodeCopilotBridge.`.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `executable` | `opencode` | OpenCode executable name or path; `~/` is your home folder. |
-| `dataHome` | `""` | OpenCode's data folder (`XDG_DATA_HOME`) for every process the bridge starts; `~/` is your home folder. Empty: VS Code's own environment. Gives a 1.x its own folder when OpenCode 2 created the default one (see *OpenCode 2*). |
-| `otlpEndpoint` | `""` | Where OpenCode 2 sends its OpenTelemetry traces and logs (OTLP over HTTP, JSON), e.g. `http://127.0.0.1:4318`. **OpenCode's logs include each prompt's text.** `off`: nothing, even if VS Code's environment sets `OTEL_EXPORTER_OTLP_ENDPOINT` (OpenCode exports whenever that variable is set). Empty: VS Code's own environment. Diagnose names where it goes. |
-| `pure` | `false` | Run with `--pure` (no external MCP plugins) for a faster cold start. |
+| `dataHome` | `""` | OpenCode's data folder (`XDG_DATA_HOME`) for every OpenCode process the bridge starts; `~/` is your home folder. Empty: the environment the process inherits. Gives a 1.x its own folder when OpenCode 2 created the default one (see *OpenCode 2*). |
+| `otlpEndpoint` | `""` | Where OpenCode 2 sends its OpenTelemetry traces and logs (OTLP over HTTP, JSON), e.g. `http://127.0.0.1:4318`. **OpenCode's logs include each prompt's text.** `off`: nothing, even if the inherited environment sets `OTEL_EXPORTER_OTLP_ENDPOINT` (OpenCode exports whenever that variable is set). Empty: the inherited environment. Diagnose names where it goes. |
 | `devAgent` | `build` | Agent `opencode_dev` runs, always passed as `--agent`. |
 | `planAgent` | `plan` | Agent for read-only runs (`opencode_ask`), used once OpenCode lists it (see *Read-only turns*). |
 | `readOnlySubagents` | `["explore"]` | Literal subagent names a read-only run may start via `task`; trimmed and deduplicated, `*` and `?` rejected. With `enforceReadOnly` only agents with verified shell-free permissions are available. |
@@ -408,8 +414,6 @@ All under `opencodeCopilotBridge.`.
 | `timeoutMs` | `0` | Wall-clock cap per run, ms. 0 = none; `idleTimeoutMs` stops hung runs. |
 | `idleTimeoutMs` | `300000` | Stop a run after this long with no output, ms. 0 disables it. |
 | `model` | — | `provider/id` sent every run (the call's own `model` wins). Empty: OpenCode picks. |
-| `transport` | `auto` | Only the model list reads it now: `cli` takes it from `opencode models`, never from a server. The MCP server always uses the server transport. |
-| `fallbackModels` | `[]` | Only the model list's last-resort tier reads it (with `model`). Nothing hands off to these: the MCP server tries one model. |
 | `modelCatalogTtlMinutes` | `360` | How long the fetched model list stays fresh. 0 = always fetch. |
 | `gitScan` | `true` | Expose gitScan MCP to Copilot in a trusted local first folder; OpenCode configuration is separate. |
 | `statusBar` | `true` | Status bar item that opens Quick Actions. |
@@ -417,23 +421,30 @@ All under `opencodeCopilotBridge.`.
 
 The MCP server reads the User-scope values of the settings above, never a workspace's
 (see the MCP section), and each User-scope change is written to its settings file at
-once. `gitScan`, `statusBar`, `editorTitleButton` and `modelCatalogTtlMinutes` belong to
-the VS Code window alone.
+once. Most apply at the next call. Those that shape the OpenCode server it has already
+started (`executable`, `dataHome`, `otlpEndpoint`, `enforceReadOnly`, `readOnlySubagents`,
+`readOnlyTools`) apply when the MCP server next starts one: restart the MCP server after
+changing one. `modelCatalogTtlMinutes`, `gitScan`, `statusBar` and `editorTitleButton`
+belong to the VS Code window alone.
 
 ### Retired in 1.0
 
-Only the `@oc` participant read these, or they steered what only it did: the Settings
-editor marks each as deprecated, and none has an effect. They stay declared while the
-chat code that reads them is still in the package.
+Only the `@oc` participant read these, or they steered a path that no tool takes now
+(`pure`, `transport`, `fallbackModels`, `serverPort`, `debugLog`): the Settings editor
+marks each as deprecated, and none has an effect. They stay declared while the chat code
+that reads them is still in the package.
 
 | Setting | What it did |
 | --- | --- |
+| `pure` | `--pure` for cold `opencode run` calls; the server transport ignores it. |
 | `attachDevToServer` | `/dev` attached to the warm server instead of booting OpenCode per turn. |
 | `prewarmServer` | Started the window's server a few seconds after VS Code started. |
 | `toolQuietMs` | How long a running tool might stay silent in a chat turn. |
 | `busySessionPolicy` | `abort` or `queue` a message sent to a still-busy session. |
+| `transport` | How chat turns reached OpenCode (`auto`, `cli`, `server`); the MCP server always uses the server. |
 | `serverPort` | Port of the window's server. The MCP server always starts its own, on a free port. |
 | `effort` | Reasoning effort for every turn. |
+| `fallbackModels` | The models a timed-out or rate-limited turn handed off to; the MCP server tries one model. |
 | `maxHandoffAttempts` | Most models tried in one turn. |
 | `includeChatReferences` | Attached files as context and references. |
 | `includeEditorSelection` | The editor selection as context. |
@@ -456,7 +467,21 @@ chat code that reads them is still in the package.
 
 ## Changelog
 
-The last five releases; the full history is `CHANGELOG.md` in the repository.
+Recent releases; the full history is `CHANGELOG.md` in the repository.
+
+### 1.0.0-beta.2
+
+- **MCP-facing messages match the 1.0 surface.** Read-only refusals, identity/data-folder
+  errors and the Diagnose server row no longer mention the retired `/ping`, `/dev` or `/new`
+  chat commands; they point at what a tool client can do instead (`oc-mcp.log` beside the
+  server copy, rerun the call, restart the MCP server). Diagnose also drops the `transport`
+  and `fallbackModels` rows, which do not apply to MCP. The suite pins that (`MP`, `BE`).
+- **Retired settings are marked and documented.** `pure`, `transport` and `fallbackModels` now
+  carry a Settings-editor deprecation note and sit in the README's Retired table; the gate fails
+  when a setting's README table disagrees with its manifest deprecation state (`BE`).
+- **1.0 beta docs and probes.** README/manual-checks cover VSIX install, the Copy MCP Config
+  step, which settings apply when the MCP server starts its OpenCode server, and a 15-minute
+  MCP quick pass. The three chat-era probes stand in for the removed participant so they run again.
 
 ### 1.0.0-beta.1
 

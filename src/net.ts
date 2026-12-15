@@ -317,7 +317,7 @@ const identityUnknown = (executable: string, why: string): Error =>
     Object.assign(
         new Error(
             `Nothing was run: \`${executable}\` is not confirmed as OpenCode 1 — its \`--version\` ${why}. ` +
-            "`/ping` shows what it prints; the next message checks again."
+            `Running \`${executable} --version\` shows what it prints; the next call checks again.`
         ),
         { code: "EOPENCODEIDENTITY" }
     );
@@ -384,7 +384,7 @@ export function markNotOpenCode1(executable: string, evidence: string): Error {
         new Error(
             `\`opencode\` here is not OpenCode 1: ${evidence}, and with \`opencodeCopilotBridge.opencode2\` off the bridge drives OpenCode 1 only, so nothing was run. ` +
             "Turn that setting on to drive it through its API, or give the bridge its own 1.x: `npm i --prefix ~/.opencode1 opencode-ai@1`, set " +
-            "`opencodeCopilotBridge.executable` to `~/.opencode1/node_modules/.bin/opencode` (`opencode.cmd` on Windows), then run `/ping`. " +
+            "`opencodeCopilotBridge.executable` to `~/.opencode1/node_modules/.bin/opencode` (`opencode.cmd` on Windows), then call again. " +
             "The README's *OpenCode 2* section says what the two share."
         ),
         { code: "ENOTOPENCODE1" }
@@ -444,13 +444,13 @@ export function noteDataFolderClash(executable: string, output: string): Error |
     const error = Object.assign(
         new Error(
             "Nothing was run: OpenCode 1 cannot open its data folder — its `opencode.db` was created by OpenCode 2, without 1.x's `session` table. " +
-            "Give 1.x its own folder: set `opencodeCopilotBridge.dataHome` (e.g. `~/.opencode1/data`), or start VS Code with `XDG_DATA_HOME` set, " +
-            "or point `opencodeCopilotBridge.executable` at OpenCode 2. `/ping` checks again."
+            "Give 1.x its own folder: set `opencodeCopilotBridge.dataHome` (e.g. `~/.opencode1/data`), or start the client with `XDG_DATA_HOME` set, " +
+            "or point `opencodeCopilotBridge.executable` at OpenCode 2; then restart the MCP server, which remembers this until it restarts."
         ),
         { code: "EOPENCODEDATA" }
     );
     if (!dataClash.has(executable)) {
-        logChannel.appendLine(`[${stamp()}] ${executable}: OpenCode 1 cannot open its data folder (created by OpenCode 2); nothing more is started until /ping`);
+        logChannel.appendLine(`[${stamp()}] ${executable}: OpenCode 1 cannot open its data folder (created by OpenCode 2); nothing more is started until this process restarts or the executable changes`);
     }
     dataClash.set(executable, { file: fileOf(executable), error });
     return error;

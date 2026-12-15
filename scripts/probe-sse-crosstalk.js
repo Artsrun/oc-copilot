@@ -127,6 +127,8 @@ ext.activate({
     workspaceState: { get: (k) => memento.get(k), update: async (k, v) => void memento.set(k, v) },
     globalState: { get: (k) => memento.get(k), update: async (k, v) => void memento.set(k, v) }
 });
+// 1.0: activate() registers no chat participant, so stand in for the host as the suite does.
+global.__handler = require(path.join(__dirname, "..", "out", "chat.js")).handleChat;
 
 server.listen(PORT, "127.0.0.1", async () => {
     const md = [];

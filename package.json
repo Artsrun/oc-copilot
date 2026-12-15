@@ -2,7 +2,7 @@
   "name": "opencode-copilot-bridge",
   "displayName": "OpenCode Copilot Bridge",
   "description": "OpenCode as MCP tools for GitHub Copilot: Copilot's agent hands research, planning and development to a local OpenCode. Beta; no @oc chat participant.",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "publisher": "local",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -93,21 +93,22 @@
           "opencodeCopilotBridge.executable": {
             "type": "string",
             "default": "opencode",
-            "description": "OpenCode 1.x executable name or path; ~/ is your home folder. OpenCode 2 is not driven yet: keep a 1.x for the bridge (README, OpenCode 2)."
+            "description": "OpenCode executable name or path (OpenCode 2 or 1.x: see README, OpenCode 2); ~/ is your home folder."
           },
           "opencodeCopilotBridge.dataHome": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "OpenCode's data folder (XDG_DATA_HOME) for every process the bridge starts; ~/ is your home folder. Empty: VS Code's own environment. Give an OpenCode 1.x its own folder when OpenCode 2 created the default one. Changing it stops this window's server."
+            "description": "OpenCode's data folder (XDG_DATA_HOME) for every OpenCode process the bridge starts; ~/ is your home folder. Empty: the environment the process inherits. Gives an OpenCode 1.x its own folder when OpenCode 2 created the default one. Read when the MCP server starts its OpenCode server: restart the MCP server for a change to apply."
           },
           "opencodeCopilotBridge.otlpEndpoint": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Where OpenCode 2 sends its OpenTelemetry traces and logs (OTLP over HTTP, JSON; e.g. http://127.0.0.1:4318). OpenCode's logs include each prompt's text. \"off\": nothing, even if VS Code's environment sets OTEL_EXPORTER_OTLP_ENDPOINT. Empty: VS Code's own environment. Changing it stops this window's server."
+            "description": "Where OpenCode 2 sends its OpenTelemetry traces and logs (OTLP over HTTP, JSON; e.g. http://127.0.0.1:4318). OpenCode's logs include each prompt's text. \"off\": nothing, even if the inherited environment sets OTEL_EXPORTER_OTLP_ENDPOINT. Empty: the inherited environment. OpenCode's own export changes when its server next starts: restart the MCP server for a change to apply."
           },
           "opencodeCopilotBridge.pure": {
+            "deprecationMessage": "Retired in 1.0: it applied --pure only to cold `opencode run` calls, which nothing makes now, and the server transport ignores it. No effect.",
             "type": "boolean",
             "default": false,
             "description": "Run OpenCode with --pure (skip external MCP plugins) for a faster cold start. Enable when planning does not need Jira/Figma/GitHub MCP tools."
@@ -115,12 +116,12 @@
           "opencodeCopilotBridge.devAgent": {
             "type": "string",
             "default": "build",
-            "description": "OpenCode agent that /dev runs, always passed explicitly as --agent. Without it OpenCode runs your config's default_agent, so a config with default_agent 'plan' answered /dev in plan mode."
+            "description": "OpenCode agent that `opencode_dev` runs, always passed explicitly as --agent. Without it OpenCode runs your config's default_agent, so a config with default_agent 'plan' would run the dev tool in plan mode."
           },
           "opencodeCopilotBridge.planAgent": {
             "type": "string",
             "default": "plan",
-            "markdownDescription": "OpenCode agent for read-only turns: plan (the default kind) and `/parallel` lanes. Set it to a read-only agent of your own, such as `look` (README: *Read-only turns*). The bridge uses it only once OpenCode lists it for the folder, and otherwise runs `plan` and says so: an unknown `--agent` makes `opencode run` fall back to its default agent, which edits. `/dev` keeps `devAgent`."
+            "markdownDescription": "OpenCode agent for read-only runs (`opencode_ask`): `plan` by default. Set it to a read-only agent of your own, such as `look` (README: *Read-only turns*). The bridge uses it only once OpenCode lists it for the folder, and otherwise runs `plan` and says so: an unknown agent would fall back to OpenCode's default agent, which edits. `opencode_dev` keeps `devAgent`."
           },
           "opencodeCopilotBridge.readOnlySubagents": {
             "type": "array",
@@ -130,17 +131,17 @@
             "default": [
               "explore"
             ],
-            "markdownDescription": "Subagents a read-only turn (plan, `/parallel` lanes) may start through OpenCode's `task` tool; every other subagent is denied for that turn. A subagent runs with its own permissions, not the turn's: `general` edits, and the built-in `explore` runs any shell command. With `enforceReadOnly` these agents are read-only by permission in every OpenCode process the bridge starts, and a read-only turn starts only those its server runs read-only: none on a server you started yourself. Empty: no subagents on read-only turns."
+            "markdownDescription": "Subagents a read-only run (`opencode_ask`) may start through OpenCode's `task` tool; every other subagent is denied for that run. A subagent runs with its own permissions, not the run's: `general` edits, and the built-in `explore` runs any shell command. With `enforceReadOnly` these agents are read-only by permission in every OpenCode process the bridge starts, and a read-only run starts only those its server runs read-only. Empty: no subagents on read-only runs."
           },
           "opencodeCopilotBridge.enforceReadOnly": {
             "type": "boolean",
             "default": true,
-            "markdownDescription": "In every OpenCode process the bridge starts, `plan` and literal `readOnlySubagents` get read/search, web and `readOnlyTools`; edits and shell are denied. Git inspection uses gitScan. Before each read-only turn the bridge checks the agent's effective rules (a server's `GET /agent`, or `opencode agent list` for a cold run): if a config file gives back anything beyond that reach — an MCP tool, a custom tool, `task` to another agent — nothing is sent and the turn names the rule. An older or independently started server keeps its own rules and may be unverified. `/dev` is unchanged. Off: read-only by instruction. A custom `planAgent` keeps its own rules."
+            "markdownDescription": "In every OpenCode process the bridge starts, `plan` and literal `readOnlySubagents` get read/search, web and `readOnlyTools`; edits and shell are denied. Git inspection uses gitScan. Before each read-only run the bridge checks the agent's effective rules (a server's `GET /agent`, or `opencode agent list` for a cold run): if a config file gives back anything beyond that reach — an MCP tool, a custom tool, `task` to another agent — nothing is sent and the result names the rule. `opencode_dev` is unchanged. Off: read-only by instruction. A custom `planAgent` keeps its own rules."
           },
           "opencodeCopilotBridge.opencode2": {
             "type": "boolean",
             "default": true,
-            "markdownDescription": "Drive OpenCode 2 (`@opencode/cli`, tested on 2.0.18–2.3.2) through its HTTP API. Every turn goes through the server this window starts (its password stays in memory); read-only turns are sent only when that server lists the bridge's read-only rules for `plan`. An `opencode` that is 1.x runs the same either way. Off: an OpenCode 2 `opencode` is refused."
+            "markdownDescription": "Drive OpenCode 2 (`@opencode/cli`, tested on 2.0.18–2.3.2) through its HTTP API. Every run goes through an OpenCode server the bridge starts (its password stays in memory); read-only runs are sent only when that server lists the bridge's read-only rules for `plan`. An `opencode` that is 1.x runs the same either way. Off: an OpenCode 2 `opencode` is refused."
           },
           "opencodeCopilotBridge.readOnlyTools": {
             "type": "array",
@@ -150,7 +151,7 @@
             "default": [
               "git-scan_gitScan"
             ],
-            "markdownDescription": "With `enforceReadOnly`, the tools a read-only turn may use besides reading, searching and the web: MCP tools by OpenCode permission name, `<server>_<tool>` (wildcards allowed, e.g. `jira_get*`). List only tools that do not change anything. A name that would allow a tool that writes, runs commands or starts subagents is left out (logged). Default: the bridge's gitScan. On OpenCode 2 from 2.2.0; 2.0 and 2.1 keep MCP tools inside Code Mode, which read-only turns deny."
+            "markdownDescription": "With `enforceReadOnly`, the tools a read-only run may use besides reading, searching and the web: MCP tools by OpenCode permission name, `<server>_<tool>` (wildcards allowed, e.g. `jira_get*`). List only tools that do not change anything. A name that would allow a tool that writes, runs commands or starts subagents is left out (logged). Default: the bridge's gitScan. On OpenCode 2 from 2.2.0; 2.0 and 2.1 keep MCP tools inside Code Mode, which read-only runs deny."
           },
           "opencodeCopilotBridge.attachDevToServer": {
             "deprecationMessage": "Retired in 1.0: only the @oc chat participant read it, and this build does not register it. No effect.",
@@ -181,6 +182,7 @@
             "description": "What to do when a message is sent to a session that is still busy with an earlier run nobody is watching. 'abort' stops that run first (and says so). 'queue' sends anyway: the message waits behind the old run, and the turn crawls."
           },
           "opencodeCopilotBridge.transport": {
+            "deprecationMessage": "Retired in 1.0: it chose how chat turns reached OpenCode. The MCP server always uses the server transport, and this window starts no server. No effect.",
             "type": "string",
             "enum": [
               "auto",
@@ -233,6 +235,7 @@
             "description": "Reasoning effort for every turn: an OpenCode model variant such as low, medium, high, xhigh or max (sent as --variant, or variant on the server). Empty: the model's default. A level the model is known to lack is dropped with a note; effort:<level> at the start of a message sets it for one turn and is refused if the model lacks it."
           },
           "opencodeCopilotBridge.fallbackModels": {
+            "deprecationMessage": "Retired in 1.0: it named the models a timed-out or rate-limited chat turn handed off to. The MCP server tries one model. No effect on runs.",
             "type": "array",
             "items": {
               "type": "string"

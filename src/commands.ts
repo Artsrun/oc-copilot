@@ -40,7 +40,7 @@ export async function diagnose(): Promise<void> {
     const failed = lastServeFailure();
     let serverState = dataFolderRefusal(executable)
         ? `${mark("fail")} cannot start: OpenCode 1 cannot open its data folder, which OpenCode 2 created (README, *OpenCode 2*)`
-        : failed ? `${mark("warn")} not running — the last start failed: ${failed.replace(/\|/g, "\\|")}` : "not running (started on demand)";
+        : failed ? `${mark("warn")} not running — the last start failed: ${failed.replace(/\|/g, "\\|")}` : "none in this window: the MCP server starts its own OpenCode server when a tool runs";
     const serverBase = knownServerBase();
     if (serverBase) {
         try {
@@ -49,13 +49,11 @@ export async function diagnose(): Promise<void> {
                 ? `${mark("ok")} healthy on ${serverBase}${typeof health.version === "string" ? ` · OpenCode ${truncate(health.version, 24)}` : ""}`
                 : `${mark("warn")} responded, unhealthy`;
         } catch {
-            serverState = `not running on ${serverBase} (started on demand)`;
+            serverState = `not running on ${serverBase}`;
         }
     }
     lines.push(row("server", serverState));
-    lines.push(row("transport", settings.get<string>("transport", "auto")));
     lines.push(row("model", settings.get<string>("model", "").trim() || "_(OpenCode default)_"));
-    lines.push(row("fallbackModels", (settings.get<string[]>("fallbackModels", []) ?? []).join(", ") || "_none_"));
     lines.push(
         row(
             "timeoutMs",

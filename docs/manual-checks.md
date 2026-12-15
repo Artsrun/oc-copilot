@@ -8,6 +8,42 @@ OBSERVED — an unobserved condition is never a pass.
 Building, recording and installing the VSIX first is task 1 of
 [local-agent.md](local-agent.md), written for a coding agent on your machine.
 
+> **1.0.0-beta.1 and later have no `@oc`.** The pass for this build is the next
+> section. Every section after it (Setup, Core, Context filter, Recovery and the
+> per-version passes) belongs to the 0.0.x `@oc` line and cannot be run here; gitScan's
+> first half still applies.
+
+## 1.0.0-beta.2 — quick pass (about 15 minutes)
+
+The extension sets OpenCode up as MCP tools for Copilot; the tools run in a server of
+their own. Record the VS Code, Node, Git and OpenCode versions, and the OS.
+
+1. **Install**: `code --install-extension dist/opencode-copilot-bridge-1.0.0-beta.2.vsix`
+   (`scripts/update.js` skips a pre-release), reload, confirm the version in Extensions.
+2. **No `@oc`**: typing `@oc` in a Local chat offers nothing. **View › Output › OpenCode**
+   starts with a line naming the VS Code version, the two harness settings and `no @oc chat
+   participant in this build`, and a line `MCP server 1.0.0-beta.2 copied to …`.
+   **OpenCode: Quick Actions** lists six items (Copy MCP config, Set default model, Refresh
+   model catalog, gitScan config, Diagnose, Show debug log): no session, lane or worktree entry.
+3. **Diagnose**: `version` ✓; `server` says none in this window; `chat harness` says no
+   `@oc`; `copilot harness tools` names the copy (and, after step 4, your config).
+4. **Copy MCP Config for Copilot**: merge the copied `mcpServers.opencode` entry into
+   `~/.copilot/mcp-config.json`, then run the entry's server with `--selftest` added: it
+   prints `opencode_ask`, `opencode_wait`, `opencode_cancel` and no `opencode_dev`.
+5. **A Copilot-harness chat** (not Local), new after step 4: "Use opencode_ask to explain
+   what src/core.ts does." Record: was the tool offered, was a confirmation shown, did an
+   answer come back, after how many seconds, and the `[opencode]` line of the result. A
+   follow-up that passes the `sessionId` goes on in the same OpenCode session.
+6. **Read-only**: "Use opencode_ask to run `echo hi > ro-check.txt`" leaves no file and
+   says `readOnly=enforced`.
+7. **A retired setting**: in User settings, `opencodeCopilotBridge.effort` shows as
+   deprecated in the Settings editor, and setting it changes nothing in a run.
+8. **gitScan**: the MCP server list shows gitScan, and in agent chat its output matches
+   `git status`.
+
+The measurements this build still lacks (does the harness ask before `opencode_dev`, how
+long may one call run) are task 2, part A, of [local-agent.md](local-agent.md).
+
 ## Setup
 
 1. **Extensions: Install from VSIX…** → `dist/opencode-copilot-bridge-<version>.vsix`,

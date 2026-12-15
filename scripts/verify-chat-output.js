@@ -1851,6 +1851,23 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
         console.log("\n  settings declared but not read by code: " + unread.join(", "));
     }
     add("BE every declared setting is read by code or the manifest", unread.length === 0);
+    // 1.0: a setting that does nothing says so in the Settings editor (deprecationMessage) and sits in
+    // the README's "Retired in 1.0" table, and one that works sits in the main table. beta.1 listed
+    // `fallbackModels` as working while nothing on a live path read it; the two lists cannot drift again.
+    {
+        const beReadme = fs.readFileSync(path.join(repoDir, "README.md"), "utf8").replace(/\r\n/g, "\n");
+        const beSplit = beReadme.indexOf("\n### Retired in 1.0\n");
+        const beActiveDoc = beReadme.slice(beReadme.indexOf("\n## Settings\n"), beSplit);
+        const beRetiredDoc = beReadme.slice(beSplit, beReadme.indexOf("\n## Changelog\n"));
+        const beRow = (doc, key) => new RegExp(`^\\| \`${key}\` \\|`, "m").test(doc);
+        const beWrong = Object.entries(declared).flatMap(([full, def]) => {
+            const key = full.replace("opencodeCopilotBridge.", "");
+            return typeof def.deprecationMessage === "string"
+                ? (beRow(beRetiredDoc, key) && !beRow(beActiveDoc, key) ? [] : [`${key}: deprecated, so only in the Retired table`])
+                : (beRow(beActiveDoc, key) && !beRow(beRetiredDoc, key) ? [] : [`${key}: active, so only in the Settings table`]);
+        });
+        add(`BE the README's Settings and Retired tables list each setting where the manifest says it stands${beWrong.length ? ` (${beWrong.join("; ")})` : ""}`, beSplit > 0 && beWrong.length === 0);
+    }
 
     // BF: tripwires for behaviour that is already correct, so a future rewrite
     // cannot quietly undo it.
@@ -10389,6 +10406,19 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         const mpUnverified = await mpC.finished(await mpC.call("opencode_ask", { prompt: "explain [[probe:text]]", folder: mpProject }));
         add(`MP read-only that cannot be verified is not sent: an error result, no prompt${mpUnverified.isError ? "" : ` [${mpUnverified.text.slice(0, 160)}]`}`,
             mpUnverified.isError && /Nothing was sent/.test(mpUnverified.text) && mpUnverified.facts.status === "refused" && mpC.reqs().some((r) => r.boot) && mpC.posts("prompt").length === 0);
+        // 1.0: the advice is for a client with these tools and no chat. It names the log the client can
+        // read, not /ping, /dev or /new (0.0.251 said "or ask with /dev"), and never the editing tool: a
+        // model told that after a read-only refusal may go and use it.
+        const mpRefusal = mpUnverified.text.replace(/\n\n\[opencode\].*$/s, "");
+        add(`MP …and its advice names what a client has, not /ping, /dev or /new, and does not point at the editing tool (${mpRefusal.slice(-110).replace(/\s+/g, " ")})`,
+            /oc-mcp\.log/.test(mpRefusal) && !/\/(ping|dev|new)\b/.test(mpRefusal) && !/opencode_dev/.test(mpRefusal));
+        // The other messages a client can get from the engine cannot all be driven here, so read the
+        // source: no string in what the MCP process loads names a command only the retired chat had.
+        const mpChatWords = ["net.ts", "server-session.ts", "oc-mcp-server.ts"].flatMap((f) =>
+            fs.readFileSync(path.join(repoDir, "src", f), "utf8").split(/\r?\n/)
+                .filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l) && /(`|\s|")\/(ping|dev|new)\b/.test(l))
+                .map((l) => `${f}: ${l.trim().slice(0, 70)}`));
+        add(`MP no message the engine returns to a tool client names /ping, /dev or /new${mpChatWords.length ? ` (${mpChatWords.join("; ")})` : ""}`, mpChatWords.length === 0);
         await mpC.close();
 
         // Stop while ensureServer is still waiting for its listener: the job must

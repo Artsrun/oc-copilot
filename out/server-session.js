@@ -91,7 +91,7 @@ function assertReadOnly(evidence) {
     if (evidence?.kind === "unverified" && evidence.base && (0, oc_api_1.serverMajor)(evidence.base) === 2) {
         core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] ${evidence.agent}: no verified read-only rules on the OpenCode 2 server ${evidence.base} — not sent`);
         throw Object.assign(new Error(`Nothing was sent: the OpenCode 2 server at ${evidence.base} does not list the bridge's read-only rules for \`${evidence.agent}\`, ` +
-            "and OpenCode 2's own plan can write. Retry; if it repeats, `/ping` and the debug log say what the server reported, or ask with `/dev`."), { code: "ETURNPERMISSION" });
+            "and OpenCode 2's own plan can write. Retry; if it repeats, `oc-mcp.log`, beside the server copy, says what the server reported."), { code: "ETURNPERMISSION" });
     }
     if (evidence?.kind !== "reopened") {
         return;
@@ -100,7 +100,7 @@ function assertReadOnly(evidence) {
     core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] ${evidence.agent}: read-only rules reopened by config on ${evidence.base ?? "the CLI"} — ${evidence.leaks.join("; ")} — not sent`);
     throw Object.assign(new Error(`Nothing was sent: OpenCode's configuration gives \`${evidence.agent}\` back what the bridge's read-only rules deny — ${shown}. ` +
         `Such keys under \`agent.${evidence.agent}.permission\` (\`opencode.json\`, or \`.opencode/agents/${evidence.agent}.md\`, in the project or your global config) ` +
-        "outlast the bridge's rules. Remove them, or ask with `/dev`; `enforceReadOnly: false` turns read-only by permission off."), { code: "ETURNPERMISSION" });
+        "outlast the bridge's rules. Remove them; `enforceReadOnly: false` turns read-only by permission off."), { code: "ETURNPERMISSION" });
 }
 function scratchRules(base) {
     const dir = (base ? (0, net_1.serverTmpDir)(base) : undefined)?.replace(/[\\/]+$/, "");
@@ -175,7 +175,7 @@ async function applyTurnPermission(base, cwd, sessionId, readOnly, agent = "buil
         }
         const why = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").replace(/`/g, "'");
         throw Object.assign(new Error(`Nothing was sent: this turn's permission rules could not be set on its OpenCode session (${(0, core_1.truncate)(why, 160)}). ` +
-            "Retry; if it fails again, `/new` starts a session that gets them at creation."), { code: "ETURNPERMISSION" });
+            "Retry; if it fails again, call without `sessionId`: a new session gets them at creation."), { code: "ETURNPERMISSION" });
     }
 }
 function noteTurnPermission(base, sessionId, rules, cwd = "") {

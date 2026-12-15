@@ -126,7 +126,7 @@ export function assertReadOnly(evidence: ReadOnlyEnforcement | undefined): void 
         throw Object.assign(
             new Error(
                 `Nothing was sent: the OpenCode 2 server at ${evidence.base} does not list the bridge's read-only rules for \`${evidence.agent}\`, ` +
-                "and OpenCode 2's own plan can write. Retry; if it repeats, `/ping` and the debug log say what the server reported, or ask with `/dev`."
+                "and OpenCode 2's own plan can write. Retry; if it repeats, `oc-mcp.log`, beside the server copy, says what the server reported."
             ),
             { code: "ETURNPERMISSION" }
         );
@@ -140,7 +140,7 @@ export function assertReadOnly(evidence: ReadOnlyEnforcement | undefined): void 
         new Error(
             `Nothing was sent: OpenCode's configuration gives \`${evidence.agent}\` back what the bridge's read-only rules deny — ${shown}. ` +
             `Such keys under \`agent.${evidence.agent}.permission\` (\`opencode.json\`, or \`.opencode/agents/${evidence.agent}.md\`, in the project or your global config) ` +
-            "outlast the bridge's rules. Remove them, or ask with `/dev`; `enforceReadOnly: false` turns read-only by permission off."
+            "outlast the bridge's rules. Remove them; `enforceReadOnly: false` turns read-only by permission off."
         ),
         { code: "ETURNPERMISSION" }
     );
@@ -254,7 +254,7 @@ export async function applyTurnPermission(base: string, cwd: string, sessionId: 
         throw Object.assign(
             new Error(
                 `Nothing was sent: this turn's permission rules could not be set on its OpenCode session (${truncate(why, 160)}). ` +
-                "Retry; if it fails again, `/new` starts a session that gets them at creation."
+                "Retry; if it fails again, call without `sessionId`: a new session gets them at creation."
             ),
             { code: "ETURNPERMISSION" }
         );
