@@ -5,6 +5,110 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## OpenCode 1 removal: which groups still drive a 1.x fake (2026-12-16)
+
+**Dated 2026-12-16.** The suite at 0.0.253 (plus this PR's A, D and E), run with
+`OCB_TRIAGE_LOG` and summed by `scripts/triage-ports.js`. Every `writeFake` run is counted
+for the first check added after it, and `--version` runs are left out. **78 of 190 groups
+drive a 1.x fake**, not the ~108 the plan estimated from 22 ported of ~130. The rest either
+run on the 2.x fake or run no OpenCode at all (unit checks).
+
+Limits: a run is counted for the check after it, so a group that only sets up a fake for the
+next one can be named instead of it. `MP`'s single 1.x run is one such case. A fake written
+other than by `writeFake` is not counted, though AGENTS §5 says there is none.
+
+The class is a proposal from each group's fakes and names, to confirm when the group is
+taken up. **Goes with the CLI** means it tests what only the CLI transport or OpenCode 1 does:
+- argv quoting;
+- the prompt echo;
+- `run --attach` liveness;
+- the CLI fallback;
+- the 1.x identity and deprecation;
+- `opencode models --verbose`.
+
+| Group | Checks | 1.x runs | 2.x runs | 1.x fakes | Proposed |
+| --- | --- | --- | --- | --- | --- |
+| `A` | 6 | 2 | 0 | fake-ok.js | ported (this PR) |
+| `RE` | 34 | 3 | 0 | fake-ok.js | to port |
+| `B` | 1 | 2 | 0 | fake-partial.js | goes with the CLI |
+| `C` | 5 | 4 | 0 | fake-ok.js, ocb-fake | goes with the CLI |
+| `D` | 1 | 2 | 0 | fake-inflight.js | ported (this PR) |
+| `E` | 2 | 3 | 0 | fake-fat.js, fake-ok.js | ported (this PR) |
+| `H` | 2 | 3 | 0 | fake-ok.js | goes with the CLI |
+| `I` | 10 | 1 | 0 | fake-ok.js | to port |
+| `JN` | 9 | 3 | 0 | fake-ok.js | to port |
+| `JX` | 6 | 1 | 0 | fake-ok.js | to port |
+| `RX` | 19 | 10 | 0 | fake-rx-mcp.js, fake-rx-task.js, fake-rx-sub.js, fake-rx-par.js, … | to port |
+| `EX` | 4 | 1 | 0 | fake-rx-slow.js | to port |
+| `UP` | 4 | 4 | 0 | fake-code.js | to port |
+| `L` | 1 | 2 | 0 | fake-ok.js | to port |
+| `O` | 2 | 1 | 0 | fake-inflight.js | to port |
+| `Q` | 2 | 1 | 0 | fake-inflight.js | to port |
+| `Z` | 8 | 1 | 0 | fake-models.js | to port |
+| `AA` | 8 | 2 | 0 | fake-ok.js | to port |
+| `CD` | 1 | 2 | 0 | fake-zero.js | to port |
+| `SE` | 13 | 13 | 0 | fake-stderr.js, fake-silent.js, fake-stderr-ansi.js, fake-stderr-db.js, … | goes with the CLI |
+| `OT` | 8 | 7 | 0 | fake-ok.js | to port |
+| `CE` | 6 | 4 | 0 | fake-ok.js | to port |
+| `CF` | 7 | 1 | 0 | fake-ok.js | to port |
+| `ST` | 3 | 1 | 0 | fake-inflight.js | to port |
+| `CK` | 3 | 3 | 0 | fake-goes-silent.js | goes with the CLI |
+| `DB` | 4 | 4 | 0 | fake-drift.js, fake-drift-err.js | to port |
+| `EA` | 4 | 3 | 0 | fake-stall.js | to port |
+| `FC` | 23 | 9 | 0 | fake-ok.js, fake-attach-flaky.js, fake-lane-att.js | goes with the CLI |
+| `OD` | 2 | 2 | 0 | fake-ok.js | goes with the CLI |
+| `GD` | 4 | 2 | 0 | fake-ok.js | to port |
+| `JC` | 6 | 8 | 0 | fake-talk-stall.js, fake-silent-stall.js, fake-ok.js | goes with the CLI |
+| `JE` | 1 | 2 | 0 | fake-je.js | goes with the CLI |
+| `JF` | 5 | 4 | 0 | fake-dup.js, fake-bare-steps.js | goes with the CLI |
+| `JH` | 5 | 2 | 0 | fake-ok.js | goes with the CLI |
+| `KA` | 7 | 8 | 0 | fake-ka-long.js, fake-ka-hang.js, fake-ka-stderr.js, fake-ka-err.js | goes with the CLI |
+| `LT1` | 3 | 1 | 0 | fake-lt-worker.js | goes with the CLI |
+| `LT2` | 3 | 1 | 0 | fake-lt-stuck.js | goes with the CLI |
+| `LT3` | 1 | 2 | 0 | fake-lt-stall.js | goes with the CLI |
+| `LT4` | 3 | 1 | 0 | fake-lt-quick.js | goes with the CLI |
+| `LT5` | 1 | 1 | 0 | fake-lt-quick.js | goes with the CLI |
+| `WT1` | 10 | 1 | 0 | fake-wt.js | to port |
+| `WT5` | 4 | 1 | 0 | fake-wt.js | to port |
+| `WT6` | 1 | 1 | 0 | fake-wt.js | to port |
+| `WT7` | 1 | 1 | 0 | fake-wt.js | to port |
+| `WT8` | 3 | 2 | 0 | fake-wt.js | to port |
+| `WT9` | 4 | 2 | 0 | fake-wt9.js | to port |
+| `WT10` | 4 | 3 | 0 | fake-wt10.js | to port |
+| `WT11` | 4 | 1 | 0 | fake-wt10.js | to port |
+| `WT18` | 2 | 1 | 0 | fake-wt10.js | to port |
+| `WT12` | 4 | 2 | 0 | fake-wt10.js | to port |
+| `WT13` | 5 | 2 | 0 | fake-wt13.js, fake-wt13b.js | to port |
+| `FU3` | 4 | 2 | 0 | fake-inflight.js | to port |
+| `FV` | 3 | 1 | 0 | fake-ok.js | to port |
+| `VG` | 5 | 2 | 0 | fake-ok.js | to port |
+| `NF` | 82 | 2 | 0 | fake-plan.js | to port |
+| `PW` | 16 | 1 | 0 | fake-ok.js | to port |
+| `GP` | 24 | 2 | 0 | fake-ok.js | to port |
+| `TK` | 5 | 1 | 0 | fake-sp-hang.js | to port |
+| `SP` | 13 | 3 | 0 | fake-sp-hang.js | to port |
+| `RM` | 20 | 5 | 0 | fake-ok.js | to port |
+| `PA` | 27 | 15 | 0 | fake-ok.js, fake-agents.js, fake-agents-slow.js, fake-agents-fail.js | to port |
+| `HQ` | 15 | 1 | 0 | fake-hq-attached.js | to port |
+| `DM` | 35 | 1 | 0 | fake-hq-attached2.js | to port |
+| `LA` | 7 | 1 | 0 | fake-ok.js | to port |
+| `RT` | 10 | 4 | 0 | fake-rtc1.js, fake-rtc2.js | to port |
+| `CP` | 8 | 1 | 0 | fake-cb-die.js | to port |
+| `EF` | 22 | 9 | 0 | fake-ef.js | to port |
+| `MC` | 13 | 4 | 0 | fake-models-v.js, fake-models-old.js | goes with the CLI |
+| `RV` | 14 | 2 | 0 | fake-slow-models.js, fake-slow-serve.js | to port |
+| `SV` | 5 | 9 | 0 | fake-sv-serve.js, fake-sv-die.js, fake-sv-slow-exit.js | to port |
+| `ID` | 3 | 5 | 0 | fake-sv-serve.js | to port |
+| `SB` | 8 | 5 | 0 | fake-sb-slow.js, fake-sb-hung.js, fake-sb-lanes.js | to port |
+| `OC` | 23 | 13 | 0 | fake-oc2.js, fake-redaction-lines.js, fake-oc2-cli.js, fake-delayed-identity.js | goes with the CLI |
+| `DT` | 3 | 1 | 0 | fake-dt-attach.js | goes with the CLI |
+| `PV` | 6 | 1 | 0 | fake-pv-serve.js | to port |
+| `SA` | 2 | 3 | 0 | fake-own-serve.js | to port |
+| `MP` | 32 | 1 | 4 | fake-ok.js | to port |
+| `HR` | 9 | 3 | 0 | fake-ok.js | to port |
+
+---
+
 ## 0.0.253: a spent quota is not retried; an agent list for a folder that is gone (2026-12-16)
 
 **Dated 2026-12-16.** Linux, Node 22.23.5, the scripted model's new `quota` action (429,

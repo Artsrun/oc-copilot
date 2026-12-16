@@ -24,7 +24,9 @@ Each claim was rechecked against the code or a real run before it went in (§ Re
 - **OpenCode.** npm `latest` is 2.5.1 (2026-12-09), and every probe passes on it (REFS, 2.5.1).
   This PR makes it a pinned nightly cell. The tripwire "npm `latest` passes 2.4.x" has fired and
   is answered.
-- **OpenCode 1 removal.** 22 of about 130 suite groups run on the 2.x fake (AGENTS §1).
+- **OpenCode 1 removal.** Measured on 2026-12-16 (REFS, OpenCode 1 removal): 78 of 190 suite
+  groups still drive a 1.x fake. About 20 of them go with the CLI, and the rest are to port. A,
+  D and E were ported in 0.0.254's PR.
 - **The delivery ledger.** `docs/released.txt` ends at 0.0.238, and `scripts/update.js` installs
   only a VSIX that the ledger records. So 0.0.239 to 0.0.252 cannot be installed that way.
 - **Suite on 0.0.252 in this workspace: 1451 of 1454.** The three red checks are `GS` controls
@@ -96,10 +98,11 @@ Each claim was rechecked against the code or a real run before it went in (§ Re
 - **M1. A one-time notice on the first non-Local chat.** It offers to copy the MCP config and
   install the plugin, and says which settings the tools read from `engine-settings.json`. The
   bridge still never writes `~/.copilot/*`.
-- **M2. Port faster.** A `dual(group)` helper runs a group on both fakes and diffs what crossed
-  the boundary.
-  - Aim for 25–30 groups per release.
-  - Groups that test only 1.x (`JH` and others) go on a removal list.
+- **M2. Port faster.** Replaced by measurement (`OCB_TRIAGE_LOG`, `scripts/triage-ports.js`):
+  REFS lists the 78 groups that still drive a 1.x fake, each with a proposed class (to port,
+  or goes with the CLI).
+  - Port about 15 groups per release, in the table's order.
+  - The groups that go with the CLI are deleted with it.
   - Target: remove OpenCode 1 in 0.0.257–258, before Local goes.
 - **M3. A Diagnose row on network access.** It warns when the OpenCode server answers off
   loopback, or when pairing is on (2.4.6 policy `experimental.server.pair`).
