@@ -89,10 +89,17 @@ export interface RunMetrics {
     rateLimits?: number;
     /** The run was given up after `rateLimitHandoffAt` of them, for the next model in the chain. */
     rateLimited?: boolean;
+    /** The run failed on a spent quota, which OpenCode does not retry (2.4.3, 2.5.1: `provider.quota`):
+     * another model may still have one, so a chain hands off at once (0.0.253). */
+    quotaExceeded?: boolean;
+    /** How long the provider said to wait, from a failure that names it (`retryAfterMs`). */
+    retryAfterMs?: number;
 }
 
 /** A provider backoff that is a rate limit (2.4.x: "…is temporarily rate-limited upstream"). */
 export const RATE_LIMITED = /rate[ _-]?limit|too many requests|\b429\b/i;
+/** A failure that is a spent quota: 2.x names it `provider.quota`; a 1.x error, by its words. */
+export const QUOTA_SPENT = /\bquota\b|insufficient_quota|usage[ _-]?limit/i;
 
 /** A provider backoff OpenCode reported (`session.status` → `{ type: "retry" }`, 1.18.32 processor.ts). */
 export interface ProviderRetry {

@@ -311,10 +311,11 @@ async function undoRedo(p, what) {
             failed(p, slash, Object.assign(new Error("SessionBusy"), { status: 409 }));
             return { metadata: { kind: what } };
         }
-        const { revert, users } = await (0, oc_api_1.api)(base).sessionRevertState(p.cwd, id, 5000);
-        const at = revert ? users.findIndex((u) => u.id === revert) : -1;
+        const state = await (0, oc_api_1.api)(base).sessionRevertState(p.cwd, id, 5000);
+        const { revert } = state;
+        const move = (0, oc_api_1.revertMove)(what, state);
         if (what === "undo") {
-            const target = revert ? (at >= 0 ? users[at + 1] : undefined) : users[0];
+            const target = move.stage;
             if (!target) {
                 p.response.markdown(revert ? `Nothing more to undo in \`${id}\`: its first message is undone already. \`/redo\` puts it back.` : `Nothing to undo — \`${id}\` has no message yet.`);
                 return { metadata: { kind: revert ? "undo" : "idle" } };
@@ -327,20 +328,21 @@ async function undoRedo(p, what) {
                 "Your next message continues from before it and makes this final; `/redo` puts it back. Copilot's chat above still shows it.");
             return { metadata: { kind: "undo" } };
         }
-        if (!revert || at < 0) {
+        const undone = move.undone;
+        if (!undone) {
             p.response.markdown(`Nothing to redo in \`${id}\`: nothing is undone${revert ? "" : ", or a message after `/undo` made it final"}.`);
             return { metadata: { kind: "redo" } };
         }
-        const next = at > 0 ? users[at - 1] : undefined;
+        const next = move.stage;
         if (next) {
             const files = await (0, oc_api_1.api)(base).sessionRevert(p.cwd, id, next.id, 15000);
             core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] redo: ${id} forward to before ${next.id}, still undone: ${files.map((f) => f.file).join(", ") || "none"}`);
-            p.response.markdown(`${(0, followups_1.mark)("ok")} Put back "${(0, core_1.truncate)(users[at].text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`. Still undone after it: "${(0, core_1.truncate)(next.text.replace(/\s+/g, " ").trim(), 60)}" — \`/redo\` again for that.`);
+            p.response.markdown(`${(0, followups_1.mark)("ok")} Put back "${(0, core_1.truncate)(undone.text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`. Still undone after it: "${(0, core_1.truncate)(next.text.replace(/\s+/g, " ").trim(), 60)}" — \`/redo\` again for that.`);
             return { metadata: { kind: "undo" } };
         }
         await (0, oc_api_1.api)(base).sessionUnrevert(p.cwd, id, 15000);
         core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] redo: ${id} revert cleared`);
-        p.response.markdown(`${(0, followups_1.mark)("ok")} Put back "${(0, core_1.truncate)(users[at].text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`, files included. Nothing is undone now.`);
+        p.response.markdown(`${(0, followups_1.mark)("ok")} Put back "${(0, core_1.truncate)(undone.text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`, files included. Nothing is undone now.`);
         return { metadata: { kind: "redo" } };
     }
     catch (error) {

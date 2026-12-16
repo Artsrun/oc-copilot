@@ -2542,6 +2542,50 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
             rl.chips[0]?.prompt.startsWith("model:probe/other ") && rl.chips.some((c) => /Continue$/.test(c.label)));
     }
 
+    // 0.0.253 RL: a spent quota is a failure OpenCode does not retry (2.4.3, 2.5.1:
+    // `provider.quota`, one model call, `retryAfterMs`; scripts/probe-provider-errors.js). With
+    // another model in the chain it hands off at once; with none, the error says when it resets
+    // and Continue on … leads. Before, the turn just failed: no handoff, no chip.
+    {
+        oc2Script("rl-quota", { onlyModel: "scripted", fail: { type: "provider.quota", message: "You exceeded your current quota (probe)", status: 429, retryAfterMs: 3600000 }, events: [] });
+        const savedAgentModel = process.env.FAKE_OC2_AGENT_MODEL;
+        process.env.FAKE_OC2_AGENT_MODEL = "probe/other";
+        const rq = await oc2Use(async () => {
+            const saved = [settings.model, settings.fallbackModels];
+            try {
+                memento.clear();
+                Object.assign(settings, { model: "probe/scripted", fallbackModels: ["probe/other"] });
+                const handed = stream();
+                const t0 = Date.now();
+                await global.__handler({ prompt: "dev: fix the cart [[script:rl-quota]]" }, { history: [] }, handed.response, handed.token);
+                const ms = Date.now() - t0;
+                const sent = oc2Prompts();
+                const models = oc2Reqs().filter((r) => /\/model$/.test(r.path ?? "") && r.method === "POST").map((r) => r.body?.model?.id);
+                Object.assign(settings, { model: "probe/other", fallbackModels: [] });
+                memento.clear();
+                const alone = stream();
+                const aloneR = await global.__handler({ prompt: "dev: model:probe/scripted fix the cart alone [[script:rl-quota]]" }, { history: [] }, alone.response, alone.token);
+                const chips = global.__participant.followupProvider.provideFollowups(aloneR, {}, stream().token) || [];
+                return { handed, ms, sent, models, alone, aloneR, chips };
+            } finally {
+                [settings.model, settings.fallbackModels] = saved;
+            }
+        });
+        if (savedAgentModel === undefined) delete process.env.FAKE_OC2_AGENT_MODEL;
+        else process.env.FAKE_OC2_AGENT_MODEL = savedAgentModel;
+        const rqChat = rq.handed.chatMarkdown.join("");
+        add(`RL a spent quota with a fallback: the next model continues the session at once (${rq.ms}ms; models ${rq.models.join(",")}; ${rq.sent.length} prompts; ${logLines.filter((l) => /handoff →/.test(l)).slice(-1).join("").slice(0, 160)})`,
+            rq.sent.length === 2 && rq.sent[0].session === rq.sent[1].session && rq.models.at(-1) === "other" && /Hello from the scripted model\./.test(rqChat) && !/reported an error/.test(rqChat) &&
+            logLines.some((l) => /handoff → probe\/other \(quota\)/.test(l)) && rq.handed.progress.some((l) => /Quota spent — handing off to probe\/other/.test(l)));
+        const rqAlone = plain(rq.alone.chatMarkdown.join(""));
+        add(`RL a spent quota with no model left: the error says when it resets, and Continue on that model leads (${rqAlone.replace(/\s+/g, " ").slice(-120)} | ${rq.chips.map((c) => c.label).join(" | ")})`,
+            /OpenCode reported an error: `?You exceeded your current quota \(probe\)`? · resets in 1 h/.test(rqAlone) && rq.aloneR?.metadata?.switchModel === "probe/other" &&
+            /^\S+ Continue on other$/.test(rq.chips[0]?.label ?? "") && rq.chips[0]?.prompt.startsWith("model:probe/other ") &&
+            logLines.some((l) => /quota spent on probe\/scripted \(resets in 1 h\): offering probe\/other/.test(l)));
+        const ct = require(path.join(__dirname, "..", "out", "chat-turn.js"));
+        add("RL a provider's wait in words", ["45 s", "12 min", "1 h", "2 h 30 min"].join("|") === [45000, 720000, 3600000, 9000000].map((ms) => ct.waitFor?.(ms)).join("|"));
+    }
+
     // 0.0.251 PE: a /dev session may read OpenCode 2's own scratch folder without an ask each
     // time (~20 approvals in one turn of Jan's log). A session rule, not `always`, which
     // saved a project-wide permission on 2.4.3; only a folder named `…/opencode`.
@@ -10262,8 +10306,9 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         add(`MP initialize answers the version asked and names this build (${mpInit.result?.serverInfo?.version} vs ${mpVersion})`,
             mpInit.result?.protocolVersion === "2025-11-25" && mpInit.result?.serverInfo?.version === mpVersion && mpInit.result?.capabilities?.tools && !("resultType" in mpInit.result));
         const mpTools = (await mpA.request("tools/list")).result?.tools ?? [];
-        add(`MP without --dev the tools are ask, wait and cancel (${mpTools.map((t) => t.name).join(", ")})`,
-            mpTools.map((t) => t.name).join(",") === "opencode_ask,opencode_wait,opencode_cancel" && mpTools[0].annotations.readOnlyHint === true && mpTools[0].inputSchema.required.join() === "prompt");
+        add(`MP without --dev the tools are ask, btw, wait and cancel (${mpTools.map((t) => t.name).join(", ")})`,
+            mpTools.map((t) => t.name).join(",") === "opencode_ask,opencode_btw,opencode_wait,opencode_cancel" && mpTools[0].annotations.readOnlyHint === true && mpTools[0].inputSchema.required.join() === "prompt" &&
+            mpTools[1].annotations.readOnlyHint === true && mpTools[1].inputSchema.required.join() === "question,sessionId");
         const mpFirst = await mpA.call("opencode_ask", { prompt: "explain the cart [[probe:text]]", folder: mpProject });
         // The first run boots the server and waits for the agent list to settle: longer than 400 ms.
         add(`MP a run longer than one call's wait hands back a job (${mpFirst.facts.status})`, mpFirst.facts.status === "running" && /^job_[0-9a-f]+$/.test(mpFirst.facts.jobId ?? "") && /opencode_wait/.test(mpFirst.text) && !mpFirst.isError);
@@ -10312,6 +10357,10 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         add(`MP a call it cannot run says why as a tool result, and sends nothing${mpRefusals.length ? ` (ran: ${mpRefusals.join(", ")})` : ""}`, mpRefusals.length === 0 && mpA.posts("prompt").length === mpSent);
         const mpNoDev = await mpA.call("opencode_dev", { prompt: "edit [[probe:text]]", folder: mpProject });
         add("MP opencode_dev does not exist without --dev", mpNoDev.error?.code === -32602 && mpA.posts("prompt").length === mpSent);
+        // MX (0.0.253): undo and redo change files, so they are dev tools too.
+        const mxNoDev = await Promise.all(["opencode_undo", "opencode_redo"].map((n) => mpA.call(n, { sessionId: "ses_any", folder: mpProject })));
+        add("MX opencode_undo and opencode_redo do not exist without --dev, and stage nothing",
+            mxNoDev.every((r) => r.error?.code === -32602) && mpA.posts("revert/stage").length === 0 && !mpA.reqs().some((r) => r.method === "DELETE"));
         // 0.0.243: a client with no chips gets the answer's own next moves (chat's natural
         // chips) and a background subagent's pending result as lines its model can act on.
         // Red first: the result ended at the sessionId line.
@@ -10354,7 +10403,11 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
             mpFound.result?.resultType === "complete" && mpFound.result?.supportedVersions?.[0] === "2026-07-28" && mpFound.result?._meta?.["io.modelcontextprotocol/serverInfo"]?.version === mpVersion &&
             mpList.result?.resultType === "complete" && typeof mpList.result?.ttlMs === "number" && mpList.result?.cacheScope === "private");
         const mpDevTool = (mpList.result?.tools ?? []).find((t) => t.name === "opencode_dev");
-        add("MP with --dev, opencode_dev is listed as destructive", mpList.result?.tools?.length === 4 && mpDevTool?.annotations?.destructiveHint === true && mpDevTool?.annotations?.readOnlyHint === false);
+        add("MP with --dev, opencode_dev is listed as destructive", mpList.result?.tools?.length === 7 && mpDevTool?.annotations?.destructiveHint === true && mpDevTool?.annotations?.readOnlyHint === false);
+        const mxTools = (mpList.result?.tools ?? []).map((t) => t.name);
+        const mxUndoTool = (mpList.result?.tools ?? []).find((t) => t.name === "opencode_undo");
+        add(`MX with --dev: btw, then undo and redo, marked destructive (${mxTools.join(", ")})`,
+            mxTools.join(",") === "opencode_ask,opencode_dev,opencode_btw,opencode_undo,opencode_redo,opencode_wait,opencode_cancel" && mxUndoTool?.annotations?.destructiveHint === true && mxUndoTool?.inputSchema?.required?.join() === "sessionId");
         const mpWrong = await mpB.request("tools/list", undefined, { meta: { "io.modelcontextprotocol/protocolVersion": "2099-01-01" } });
         add(`MP a version it does not speak is refused with the spec's code (${mpWrong.error?.code})`, mpWrong.error?.code === -32022 && mpWrong.error?.data?.supported?.includes("2026-07-28"));
         // Stop while the first run is still before its prompt (server boot, the agent list
@@ -10369,10 +10422,44 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         await mpPause(300);
         const mpAlive = await mpB.request("tools/list", undefined, { timeoutMs: 3000 });
         add(`MP a Stop before the prompt was sent sends none, and the server lives (${mpB.posts("prompt").length} prompt, booted: ${mpBooted})`,
-            mpBooted && /→ server \S+\/message/.test(mpB.log()) && mpB.posts("prompt").length === 0 && mpAlive.result?.tools?.length === 4 && !/unhandled rejection|uncaught exception/.test(mpB.log()));
+            mpBooted && /→ server \S+\/message/.test(mpB.log()) && mpB.posts("prompt").length === 0 && mpAlive.result?.tools?.length === 7 && !/unhandled rejection|uncaught exception/.test(mpB.log()));
         const mpDev = await mpB.finished(await mpB.call("opencode_dev", { prompt: "change the cart [[probe:text]]", folder: mpProject }));
         add(`MP opencode_dev runs the dev agent, without the read-only facts${mpHello(mpDev) ? "" : ` [${mpDev.text.slice(0, 160)}]`}`,
             mpHello(mpDev) && mpDev.facts.agent === "build" && mpDev.facts.readOnly === undefined && mpB.posts("agent").some((r) => r.body?.agent === "build"));
+
+        // MX (0.0.253): chat's /btw, /undo and /redo as tools, over the same OpenCode 2 routes and
+        // step rule; a finished run carries the footer's figures in `_meta`, beside the server's own.
+        const mxSession = mpDev.facts.sessionId;
+        const mxMeta = mpDev.reply?.result?._meta ?? {};
+        const mxTurn = mxMeta["io.github.artsrun.oc-copilot/turn"];
+        add(`MX a finished run's result carries the footer's figures, beside the server's _meta (${JSON.stringify(mxTurn)})`,
+            typeof mxTurn?.ms === "number" && mxTurn.ms > 0 && typeof mxTurn.tokensOut === "number" && typeof mxTurn.tokensIn === "number" && mxMeta["io.modelcontextprotocol/serverInfo"]?.version === mpVersion);
+        const mxPrompts = mpB.posts("prompt").length;
+        const mxBtw = await mpB.call("opencode_btw", { question: "which file first?", sessionId: mxSession, folder: mpProject });
+        add(`MX opencode_btw answers from the session, sends no prompt, and says so (${mxBtw.text.replace(/\s+/g, " ").slice(0, 100)})`,
+            !mxBtw.isError && /Side answer: not added to the session/.test(mxBtw.text) && mpB.posts("generate").length === 1 && mpB.posts("generate")[0].path.includes(mxSession) &&
+            mpB.posts("prompt").length === mxPrompts && mxBtw.facts.sessionId === mxSession);
+        const mxSlow = await mpB.call("opencode_ask", { prompt: "stream [[probe:slow]]", sessionId: mxSession });
+        const mxBusy = await mpB.call("opencode_undo", { sessionId: mxSession, folder: mpProject });
+        add(`MX opencode_undo while the session runs is refused and stages nothing (${mxBusy.text.replace(/\s+/g, " ").slice(0, 100)})`,
+            mxSlow.facts.status === "running" && mxBusy.isError && mxBusy.text.includes(mxSlow.facts.jobId) && mpB.posts("revert/stage").length === 0);
+        await mpB.call("opencode_cancel", { jobId: mxSlow.facts.jobId });
+        await mpPause(600);
+        const mxUndo = await mpB.call("opencode_undo", { sessionId: mxSession, folder: mpProject });
+        const mxStages = mpB.posts("revert/stage");
+        add(`MX opencode_undo stages a revert at the session's last prompt (${mxUndo.text.replace(/\s+/g, " ").slice(0, 100)})`,
+            !mxUndo.isError && /^Undid "stream/.test(mxUndo.text) && mxStages.length === 1 && mxStages[0].body?.files === true && /^msg_/.test(mxStages[0].body?.messageID ?? ""));
+        const mxUndo2 = await mpB.call("opencode_undo", { sessionId: mxSession, folder: mpProject });
+        const mxStages2 = mpB.posts("revert/stage");
+        add(`MX opencode_undo again moves the boundary back a prompt (${mxUndo2.text.replace(/\s+/g, " ").slice(0, 100)})`,
+            !mxUndo2.isError && /^Undid "change the cart/.test(mxUndo2.text) && mxStages2.length === 2 && mxStages2[1].body?.messageID !== mxStages2[0].body?.messageID);
+        const mxRedo = await mpB.call("opencode_redo", { sessionId: mxSession, folder: mpProject });
+        const mxRedo2 = await mpB.call("opencode_redo", { sessionId: mxSession, folder: mpProject });
+        const mxRedo3 = await mpB.call("opencode_redo", { sessionId: mxSession, folder: mpProject });
+        const mxDeletes = mpB.reqs().filter((r) => r.method === "DELETE" && r.path === `/api/session/${mxSession}/revert`);
+        add(`MX opencode_redo steps forward a prompt, then clears; once more, nothing to redo (${[mxRedo, mxRedo2, mxRedo3].map((r) => r.text.split(".")[0]).join(" | ").slice(0, 200)})`,
+            /^Put back "change the cart.*Still undone after it: "stream/.test(mxRedo.text) && mpB.posts("revert/stage").length === 3 && mpB.posts("revert/stage")[2].body?.messageID === mxStages[0].body?.messageID &&
+            /Nothing is undone now/.test(mxRedo2.text) && mxDeletes.length === 1 && /^Nothing to redo/.test(mxRedo3.text) && !mxRedo3.isError);
         await mpB.close();
 
         // The engine's waits register their Stop listener when they start, which can be

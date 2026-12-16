@@ -95,7 +95,8 @@ function v2Translator() {
                 const error = (d.error ?? {});
                 const message = typeof error.message === "string" ? error.message : "OpenCode reported a failure";
                 const name = error.type === "aborted" ? "MessageAbortedError" : typeof error.type === "string" ? error.type : "UnknownError";
-                const failed = ev("session.error", { sessionID, error: { name, message, data: { message } } });
+                const wait = typeof error.retryAfterMs === "number" && error.retryAfterMs > 0 ? { retryAfterMs: error.retryAfterMs } : {};
+                const failed = ev("session.error", { sessionID, error: { name, message, data: { message, ...wait } } });
                 return type === "session.execution.failed" ? [failed, ev("session.idle", { sessionID })] : [failed];
             }
             case "session.retry.scheduled": {

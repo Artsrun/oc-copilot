@@ -67,7 +67,7 @@ before its green was trusted.
 | `src/context-markers.ts` | Host-free context vocabulary shared by the producer and leak gate. |
 | `src/git-scan-server.ts` | Standalone newline-delimited JSON-RPC MCP server; one bounded, shell-free Git status call. |
 | `src/git-scan-mcp.ts` | Trusted local first-folder MCP provider, stable global-storage server copy, config clipboard command. |
-| `src/oc-mcp-server.ts` | **OpenCode as MCP tools: the engine's front end outside VS Code.** A standalone stdio server (newline-delimited JSON-RPC; 2025-11-25's `initialize` and 2026-07-28's per-request version): `opencode_ask` (read-only, `runOpenCodeServer` with `readOnly`), `opencode_dev` (only with `--dev`), `opencode_wait`, `opencode_cancel`. Jobs (`startJob`, `waitFor`: a call returns within `DEFAULT_WAIT_MS` or hands back a `jobId`), `callFolder` (the folder a call may name), its own host (`fileSettings`: the settings file, `serverPort` forced to 0), a stopped session settled before its job ends (`QUIET_MS`). |
+| `src/oc-mcp-server.ts` | **OpenCode as MCP tools: the engine's front end outside VS Code.** A standalone stdio server (newline-delimited JSON-RPC; 2025-11-25's `initialize` and 2026-07-28's per-request version): `opencode_ask` (read-only, `runOpenCodeServer` with `readOnly`), `opencode_dev` (only with `--dev`), `opencode_btw`, `opencode_undo` and `opencode_redo` (chat's `/btw`, `/undo`, `/redo` over the same routes and `revertMove`; undo and redo only with `--dev`), `opencode_wait`, `opencode_cancel`; a finished run's footer figures in `_meta` (`turnFigures`). Jobs (`startJob`, `waitFor`: a call returns within `DEFAULT_WAIT_MS` or hands back a `jobId`), `callFolder` (the folder a call may name), its own host (`fileSettings`: the settings file, `serverPort` forced to 0), a stopped session settled before its job ends (`QUIET_MS`). |
 | `src/oc-mcp.ts` | VS Code's side of it: `installMcpServer` (every `out/*.js` copied to global storage, marker last), `userSettings` (user-scope values only, written to `engine-settings.json`), `mcpEntry` and the **Copy MCP Config for Copilot** command, `copilotConfigNote` (Diagnose's row; the user's config is read, never written). |
 
 Layering has no cycles:
@@ -91,7 +91,7 @@ chat-parallel →  agents · chat-boot · compose · context · models · net ·
      agents   →  enforce · oc-api · net · proc      net → enforce · proc · v2-events      proc → enforce · core      enforce → core
     models    →  context · env · net · oc-api · proc      commands → env · models · net · oc-api · proc · session · worktree
 commands-registry → commands · compose · models · net · session · worktree
-oc-mcp-server →  agents · format · natural · net · prompt · proc · run-server · server-session · core   (imported by nothing: its own process)
+oc-mcp-server →  agents · format · natural · net · oc-api · prompt · proc · run-server · server-session · core   (imported by nothing: its own process)
     oc-mcp    →  host · core   (used by extension and commands)
      host     →  core   (every module that needs the window: status bar, folder choice, `vsConfig`)
      all      →  core.ts · followups.ts (JSON only) · natural.ts (→ followups)
@@ -229,6 +229,7 @@ A probe measures one thing on this machine and prints it. Paste its output.
 | `scripts/probe-data-folder.js` | Two real binaries, one data folder, through `out/`: does 2.x import a 1.x folder, does a chat bound to a 1.x session go on, does 1.x still open it, and what each sees afterwards. Row counts from a copy of the database. |
 | `scripts/probe-mcp.js` | Against a real binary, `out/oc-mcp-server.js` driven over stdio as an MCP client drives it (`scripts/fixtures/mcp-client.js`): `opencode_ask` writes (absent ×3), reads outside the folder and `.env` (refused), a session continued by `sessionId`, a job handed back and collected, `opencode_cancel` and the client's own cancel, the same session answering at once after a stop, `--dev` and its control (`CREATED`), stdin closed (the server and its OpenCode gone). |
 | `scripts/probe-revert-btw.js` | OpenCode 2's routes behind `/btw`, `/undo` and `/redo`, and a permission reply of `always`, raw HTTP against a real 2.x and the scripted model: `…/generate` answers, leaves history as it was, offers no tools and answers while the session runs; `…/revert/stage` takes the turn's file out and lists it, again moves the boundary back, forward again, `DELETE …/revert` puts all back, a prompt after a stage commits it first, a running session answers 409; `always` saves a project-wide permission (a new session asks nothing), a session rule stays in its session; a session `PATCH` replaces the rules. |
+| `scripts/probe-provider-errors.js` | A provider error on OpenCode 2's event stream, raw HTTP against a real 2.x and the scripted model: a 429 `insufficient_quota` (one model call, no retry frame, `session.execution.failed` with `provider.quota` and `retryAfterMs`, printed raw), and the control, a 429 rate limit once (a `session.retry.scheduled` frame, then success). |
 | `scripts/probe-ahp.js` | Route H: the third-party `opencode-ahp` plugin (an AHP listener inside `opencode serve`; `npm install` it into a temp prefix and read it first) against a real 2.x, a raw AHP 1.0.0 client: listener after a location boot, `initialize`, `createSession`, the agent picker; plan writes (shell, write, through `explore`: absent ×3 on the bridge's server, recorded on a stock one) and the build control (`CREATED`); Stop, and the next turn. Stock server, the bridge's, and the bridge's with the plugin in `OPENCODE_CONFIG_CONTENT` (nothing in the workspace). |
 | `scripts/record-wire-fixtures.js` | Records a real 1.x and 2.x server's frames per scripted turn into `scripts/fixtures/wire-v*.json`, the `TW` fakes' input. |
 | `scripts/probe-model.js` | The scripted OpenAI-compatible model both use (`[[probe:<action>]]`): every tool attempt certain, no provider, no cost. |
@@ -489,7 +490,11 @@ history belongs in `CHANGELOG.md`, not in the source.
   the next model continues the same session. An attempt that produced nothing hands the
   task over again, as a stall does: a fixture that rate-limits every model never ends
   (`onlyModel` in a script). Without a model left, the live line and a chip after Stop name
-  `modelAfterRateLimit` (`RL`).
+  `modelAfterRateLimit` (`RL`). **A spent quota is not retried at all** (2.4.3, 2.5.1:
+  `session.execution.failed` with `provider.quota` and `retryAfterMs`, one model call;
+  `scripts/probe-provider-errors.js`): the run fails at once, so no retry count reaches the
+  handoff. `quotaExceeded` hands off at once instead, and with no model left the error says
+  when it resets and the same chip leads (`RL`).
 - **OpenCode 2 is another program called `opencode`** (`@opencode/cli`, 2.0.27):
   its `serve` answers every path but `/api` with its web app (HTML 200) and
   prints a password; its `run` rejects `--attach --dir --variant --pure`; new

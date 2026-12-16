@@ -15,17 +15,18 @@ import { fileURLToPath } from "node:url";
 
 import { resolvePlanAgent } from "./agents";
 import { Cancel, config, delay, logChannel, secs, setHost, setLogChannel, Settings, stamp, truncate, underRoot, untilStop } from "./core";
-import { createEchoGate } from "./format";
+import { createEchoGate, turnFigures } from "./format";
 import { RunMetrics, StepRecord } from "./metrics";
 import { naturalFollowups } from "./natural";
 import { NATURAL_KAO } from "./followups";
 import { connectSse, dataFolderRefusal, ensureServer, promptSentTo, stopServer } from "./net";
+import { RevertedFile, api, revertMove, serverMajor } from "./oc-api";
 import { planTimeout } from "./prompt";
 import { runCapture } from "./proc";
 import { runOpenCodeServer } from "./run-server";
-import { abortServerRun } from "./server-session";
+import { abortServerRun, sessionBusy } from "./server-session";
 
-const VERSION = "0.0.252";
+const VERSION = "0.0.253";
 const SERVER_INFO = { name: "opencode-bridge", version: VERSION };
 const MODERN = "2026-07-28";
 const LEGACY = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
@@ -434,7 +435,11 @@ function statusOf(job: Job): "running" | "refused" | "cancelled" | "failed" | "d
 interface ToolResult {
     content: Array<{ type: "text"; text: string }>;
     isError?: boolean;
+    _meta?: Record<string, unknown>;
 }
+// A finished run's footer figures, as numbers (chat's footer line, 0.0.251): time, tok/s,
+// time to first token, context, cost, tokens. Merged with the server's own `_meta`.
+const META_TURN = "io.github.artsrun.oc-copilot/turn";
 
 const textResult = (text: string, isError = false): ToolResult => ({ content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) });
 
@@ -522,7 +527,8 @@ function jobResult(job: Job): ToolResult {
         }
     }
     parts.push(line);
-    return textResult(parts.join("\n\n"), status !== "done");
+    const result = textResult(parts.join("\n\n"), status !== "done");
+    return m && (status === "done" || status === "failed") ? { ...result, _meta: { [META_TURN]: turnFigures(m) } } : result;
 }
 
 // ---------------------------------------------------------------------------
@@ -534,6 +540,16 @@ const RUN_PROPERTIES = {
     folder: { type: "string", description: "Absolute path of the project folder to work in. Default: the folder this server was configured for or started in." },
     sessionId: { type: "string", description: "A sessionId from an earlier result, to continue that OpenCode conversation." },
     model: { type: "string", description: "Optional `provider/model` for this run. Default: OpenCode's own." }
+};
+
+const SIDE_PROPERTIES = {
+    question: { type: "string", description: "The side question. OpenCode answers from the session's own context only." },
+    sessionId: { type: "string", description: "The sessionId of the OpenCode conversation to ask about, from an earlier result." },
+    folder: RUN_PROPERTIES.folder
+};
+const STEP_PROPERTIES = {
+    sessionId: { type: "string", description: "The sessionId of the OpenCode conversation, from an earlier result." },
+    folder: RUN_PROPERTIES.folder
 };
 
 function tools(): unknown[] {
@@ -560,6 +576,32 @@ function tools(): unknown[] {
             inputSchema: { type: "object", properties: RUN_PROPERTIES, required: ["prompt"], additionalProperties: false },
             annotations: { title: "Have OpenCode make a change", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
         });
+    }
+    list.push({
+        name: "opencode_btw",
+        description:
+            "Ask a side question of an OpenCode session: answered from what that session already holds, with no tools, and nothing is added to it. " +
+            "It answers even while the session runs. Needs OpenCode 2.",
+        inputSchema: { type: "object", properties: SIDE_PROPERTIES, required: ["question", "sessionId"], additionalProperties: false },
+        annotations: { title: "Side question to OpenCode", readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    });
+    if (ARGS.dev) {
+        list.push(
+            {
+                name: "opencode_undo",
+                description:
+                    "Undo the last prompt of an OpenCode session, its file changes included, and name the files; again, the one before it. " +
+                    "The next prompt to that session makes it final; opencode_redo puts it back. Refused while the session runs. Needs OpenCode 2.",
+                inputSchema: { type: "object", properties: STEP_PROPERTIES, required: ["sessionId"], additionalProperties: false },
+                annotations: { title: "Undo OpenCode's last prompt", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }
+            },
+            {
+                name: "opencode_redo",
+                description: "Put back what opencode_undo took out of an OpenCode session, one prompt at a time, files included. Refused while the session runs. Needs OpenCode 2.",
+                inputSchema: { type: "object", properties: STEP_PROPERTIES, required: ["sessionId"], additionalProperties: false },
+                annotations: { title: "Redo in OpenCode", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }
+            }
+        );
     }
     list.push(
         {
@@ -636,8 +678,128 @@ async function waitFor(job: Job, ms: number, call: Call): Promise<ToolResult> {
     return jobResult(job);
 }
 
+// ---------------------------------------------------------------------------
+// btw, undo, redo (0.0.253): chat's /btw, /undo and /redo, over the same OpenCode 2 routes
+// (generate; the staged revert: scripts/probe-revert-btw.js) and the same step rule.
+// ---------------------------------------------------------------------------
+
+/** Reads `sessionId` and `folder` (and the tool's own keys). Throws what the model is told. */
+function sessionArguments(input: Record<string, unknown>, own: Record<string, unknown>): { sessionId: string; folder: string } {
+    const unknown = Object.keys(input).filter((key) => !Object.hasOwn(own, key));
+    if (unknown.length) {
+        throw new Error(`Unknown argument${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. Expected: ${Object.keys(own).join(", ")}.`);
+    }
+    if (typeof input.sessionId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(input.sessionId)) {
+        throw new Error("`sessionId` must be a sessionId from an earlier result of this server.");
+    }
+    return { sessionId: input.sessionId, folder: callFolder(input.folder) };
+}
+
+/** The folder's OpenCode 2 server, or what the model is told instead. */
+async function serverTwo(folder: string, what: string): Promise<string> {
+    const base = await ensureServer(folder);
+    const clashed = dataFolderRefusal(config().get<string>("executable", "opencode"));
+    if (clashed) {
+        throw clashed;
+    }
+    if (serverMajor(base) < 2) {
+        throw new Error(`${what} needs OpenCode 2: this server is OpenCode ${serverMajor(base)}.`);
+    }
+    return base;
+}
+
+const sideLine = (facts: string[]): string => `[opencode] ${facts.join(" ")}`;
+
+async function sideQuestion(input: Record<string, unknown>): Promise<ToolResult> {
+    let args: { sessionId: string; folder: string };
+    try {
+        args = sessionArguments(input, SIDE_PROPERTIES);
+        if (typeof input.question !== "string" || !input.question.trim()) {
+            throw new Error("`question` is required: the side question for that session.");
+        }
+    } catch (error) {
+        return textResult(error instanceof Error ? error.message : String(error), true);
+    }
+    const started = Date.now();
+    try {
+        const base = await serverTwo(args.folder, "opencode_btw");
+        const answer = await api(base).sessionGenerate(args.folder, args.sessionId, (input.question as string).trim(), SIDE_TIMEOUT_MS);
+        const ms = Date.now() - started;
+        const t = answer.tokens;
+        note(`btw: ${args.sessionId} answered in ${ms} ms · tokens in/out: ${t?.input ?? "?"}/${t?.output ?? "?"} · cost: $${answer.cost.toFixed(4)}`);
+        const facts = [`status=done`, `sessionId=${args.sessionId}`, `seconds=${(ms / 1000).toFixed(1)}`, ...(answer.cost > 0 ? [`cost=${answer.cost.toFixed(4)}`] : []), `folder=${args.folder}`];
+        const text = `${answer.text.trim() || "OpenCode returned no text."}\n\nSide answer: not added to the session.\n\n${sideLine(facts)}`;
+        return { ...textResult(text), _meta: { [META_TURN]: { ms, ...(answer.cost > 0 ? { cost: answer.cost } : {}), tokensIn: t?.input ?? 0, tokensOut: t?.output ?? 0 } } };
+    } catch (error) {
+        return textResult(`opencode_btw failed: ${truncate(error instanceof Error ? error.message : String(error), 300)}`, true);
+    }
+}
+const SIDE_TIMEOUT_MS = 180_000;
+
+const filesLine = (files: readonly RevertedFile[]): string =>
+    files.length
+        ? `Files changed back: ${files.slice(0, 8).map((f) => `${f.file}${f.status ? ` (${f.status})` : ""}`).join(", ")}${files.length > 8 ? ` and ${files.length - 8} more` : ""}.`
+        : "No file changes.";
+const said = (text: string): string => `"${truncate(text.replace(/\s+/g, " ").trim(), 60)}"`;
+
+async function revertStep(what: "undo" | "redo", input: Record<string, unknown>): Promise<ToolResult> {
+    const tool = `opencode_${what}`;
+    let args: { sessionId: string; folder: string };
+    try {
+        args = sessionArguments(input, STEP_PROPERTIES);
+    } catch (error) {
+        return textResult(error instanceof Error ? error.message : String(error), true);
+    }
+    const { sessionId: id, folder } = args;
+    const line = sideLine([`sessionId=${id}`, `folder=${folder}`]);
+    // A job of this server on the session, or OpenCode's own word: a running session answers 409.
+    const job = running().find((j) => j.asked === id || j.metrics?.sessionId === id);
+    if (job) {
+        return textResult(`Session ${id} is still running job "${job.id}". Call opencode_wait or opencode_cancel first, then ${tool}.\n\n${line}`, true);
+    }
+    try {
+        const base = await serverTwo(folder, tool);
+        if (await sessionBusy(base, id, folder)) {
+            return textResult(`Session ${id} is still running. Cancel it or wait for it to finish, then ${tool}.\n\n${line}`, true);
+        }
+        const state = await api(base).sessionRevertState(folder, id, 5000);
+        const move = revertMove(what, state);
+        if (what === "undo") {
+            if (!move.stage) {
+                return textResult(`${state.revert ? `Nothing more to undo in ${id}: its first prompt is undone already; opencode_redo puts it back.` : `Nothing to undo: ${id} has no prompt yet.`}\n\n${line}`);
+            }
+            const files = await api(base).sessionRevert(folder, id, move.stage.id, 15000);
+            note(`undo: ${id} back to before ${move.stage.id}, files: ${files.map((f) => f.file).join(", ") || "none"}`);
+            return textResult(
+                `Undid ${said(move.stage.text)} in ${id}${state.revert ? " (and what was undone after it)" : ""}. ${filesLine(files)} ` +
+                `The next prompt to this session continues from before it and makes this final; opencode_redo puts it back.\n\n${line}`
+            );
+        }
+        if (!move.undone) {
+            return textResult(`Nothing to redo in ${id}: nothing is undone${state.revert ? "" : ", or a prompt after opencode_undo made it final"}.\n\n${line}`);
+        }
+        if (move.stage) {
+            const files = await api(base).sessionRevert(folder, id, move.stage.id, 15000);
+            note(`redo: ${id} forward to before ${move.stage.id}, still undone: ${files.map((f) => f.file).join(", ") || "none"}`);
+            return textResult(`Put back ${said(move.undone.text)} in ${id}. Still undone after it: ${said(move.stage.text)}; opencode_redo again for that.\n\n${line}`);
+        }
+        await api(base).sessionUnrevert(folder, id, 15000);
+        note(`redo: ${id} revert cleared`);
+        return textResult(`Put back ${said(move.undone.text)} in ${id}, files included. Nothing is undone now.\n\n${line}`);
+    } catch (error) {
+        const status = (error as { status?: unknown } | undefined)?.status;
+        const text = error instanceof Error ? error.message : String(error);
+        return textResult(
+            status === 409 || /SessionBusy|is busy/i.test(text)
+                ? `Session ${id} is still running. Cancel it or wait for it to finish, then ${tool}.\n\n${line}`
+                : `${tool} failed: ${truncate(text, 300)}\n\n${line}`,
+            true
+        );
+    }
+}
+
 async function callTool(name: string, input: Record<string, unknown>, call: Call): Promise<ToolResult | undefined> {
-    if (name === "opencode_dev" && !ARGS.dev) {
+    if ((name === "opencode_dev" || name === "opencode_undo" || name === "opencode_redo") && !ARGS.dev) {
         return undefined;
     }
     switch (name) {
@@ -662,6 +824,11 @@ async function callTool(name: string, input: Record<string, unknown>, call: Call
             note(`job ${job.id} ${ask.kind} folder=${ask.folder} session=${ask.sessionId ?? "new"} model=${ask.model ?? "-"} prompt=${ask.prompt.length} chars`);
             return waitFor(job, ARGS.waitMs, call);
         }
+        case "opencode_btw":
+            return sideQuestion(input);
+        case "opencode_undo":
+        case "opencode_redo":
+            return revertStep(name === "opencode_undo" ? "undo" : "redo", input);
         case "opencode_wait":
         case "opencode_cancel": {
             const job = typeof input.jobId === "string" ? jobs.get(input.jobId) : undefined;
@@ -727,7 +894,7 @@ async function handle(frame: Frame): Promise<void> {
     const asked = meta[META_VERSION];
     const modern = asked !== undefined || method === "server/discover";
     const reply = (result: Record<string, unknown>): void =>
-        send({ jsonrpc: "2.0", id, result: modern ? { resultType: "complete", ...result, _meta: { [META_SERVER]: SERVER_INFO } } : result });
+        send({ jsonrpc: "2.0", id, result: modern ? { resultType: "complete", ...result, _meta: { ...(result._meta as Record<string, unknown> | undefined), [META_SERVER]: SERVER_INFO } } : result });
     if (asked !== undefined && asked !== MODERN && method !== "server/discover") {
         note(`← ${method} protocol=${JSON.stringify(asked)}: not supported`);
         fail(id, UNSUPPORTED_VERSION, "Unsupported protocol version", { supported: [MODERN, ...LEGACY], requested: asked });

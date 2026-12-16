@@ -5,6 +5,40 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## 0.0.253: a spent quota is not retried; an agent list for a folder that is gone (2026-12-16)
+
+**Dated 2026-12-16.** Linux, Node 22.23.5, the scripted model's new `quota` action (429,
+`insufficient_quota`, `Retry-After: 3600`). `scripts/probe-provider-errors.js`, raw HTTP:
+
+| Row | 2.4.3 | 2.5.1 |
+| --- | --- | --- |
+| quota: the run ends | `session.execution.failed` after 301 ms | after 403 ms |
+| quota: the agent's model calls (1 = not retried) | 1 | 1 |
+| quota: retry frames | 0 | 0 |
+| control: a rate limit once: a retry frame, then success | 1, succeeded | 1, succeeded |
+
+The failure frame on both: `{"error":{"type":"provider.quota","message":"You exceeded your
+current quota (probe)","status":429,"response":{…},"retryAfterMs":3600000}}`, after a
+`session.step.failed`. The rate limit's retry frame names `provider.rate-limit`. The 2.5.1
+bundle has an `AI.Error.QuotaExceeded` class, which its retry rule lists as not retryable.
+It maps `insufficient_quota`, `usage_not_included`, `billing_error`, `GoUsageLimitError`,
+`BudgetLimitError`, `FreeUsageLimitError` and `CreditLimitExceeded` to it (read from the
+binary). Every quota error is unretried, then, not only 2.5.1's Claude Agent plan limits (the
+changelog), and 2.4.3 already did the same. 0.0.251's handoff counted retries, so it never saw
+one.
+
+**C2, the plan turn refused on a resumed session (Jan's 2026-11-30 log): not reproduced.**
+One hypothesis was measured on 2.5.1: a session in a folder that no longer exists.
+`GET /api/agent` with `location[directory]` set to a folder that does not exist answers 404
+every time (4 reads, 600 ms apart). That leaves the bridge with no agent list, and its plan
+turn gets the same refusal ("does not list the bridge's read-only rules"). A folder that
+exists but is not a repository answers `[]` first, then the full list with the injected rule.
+But a chat's turns bind only a session whose `cwd` is the chat's own folder (`threadSession`),
+so a chat cannot reach a missing folder this way, and this is not shown to be L5. The next step
+needs the log lines before 15:53:01: the `/api/agent` reads and the session's folder.
+
+---
+
 ## OpenCode 2.5.1: every probe passes; this workspace's git skips repository hooks (2026-12-16)
 
 **Dated 2026-12-16.** Linux, Node 22.23.5, the scripted model, `out/` at 0.0.252. `@opencode/cli`

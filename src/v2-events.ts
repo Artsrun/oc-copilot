@@ -108,10 +108,12 @@ export function v2Translator(): (frame: Frame) => Event[] {
                 if (!sessionID) {
                     return [];
                 }
-                const error = (d.error ?? {}) as { type?: unknown; message?: unknown };
+                const error = (d.error ?? {}) as { type?: unknown; message?: unknown; retryAfterMs?: unknown };
                 const message = typeof error.message === "string" ? error.message : "OpenCode reported a failure";
                 const name = error.type === "aborted" ? "MessageAbortedError" : typeof error.type === "string" ? error.type : "UnknownError";
-                const failed = ev("session.error", { sessionID, error: { name, message, data: { message } } });
+                // A spent quota names its wait (2.4.3, 2.5.1: `provider.quota`, `retryAfterMs`).
+                const wait = typeof error.retryAfterMs === "number" && error.retryAfterMs > 0 ? { retryAfterMs: error.retryAfterMs } : {};
+                const failed = ev("session.error", { sessionID, error: { name, message, data: { message, ...wait } } });
                 return type === "session.execution.failed" ? [failed, ev("session.idle", { sessionID })] : [failed];
             }
             // A provider backoff (2.2.0, recorded with a scripted 429): 1.x's

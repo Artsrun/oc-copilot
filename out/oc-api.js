@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.sessionRoot = exports.sessionPath = void 0;
 exports.safeSessionId = safeSessionId;
 exports.serverMajor = serverMajor;
+exports.revertMove = revertMove;
 exports.api = api;
 const core_1 = require("./core");
 const enforce_1 = require("./enforce");
@@ -24,6 +25,16 @@ const sessionRoot = (sessionId) => `/session/${safeSessionId(sessionId)}`;
 exports.sessionRoot = sessionRoot;
 function serverMajor(base) {
     return Number(((0, net_1.serverVersion)(base) ?? "").match(/^v?(\d+)\./)?.[1] ?? 1) >= 2 ? 2 : 1;
+}
+function revertMove(what, state) {
+    const at = state.revert ? state.users.findIndex((u) => u.id === state.revert) : -1;
+    if (what === "undo") {
+        return { stage: state.revert ? (at >= 0 ? state.users[at + 1] : undefined) : state.users[0] };
+    }
+    if (!state.revert || at < 0) {
+        return {};
+    }
+    return at > 0 ? { stage: state.users[at - 1], undone: state.users[at] } : { clear: true, undone: state.users[at] };
 }
 const needsTwo = (what) => () => Promise.reject(Object.assign(new Error(`${what} needs OpenCode 2: this server is OpenCode 1`), { code: "ENEEDSOPENCODE2" }));
 const MESSAGE_ID = /^msg_[A-Za-z0-9]{1,64}$/;
