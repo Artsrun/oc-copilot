@@ -82,12 +82,18 @@ the entry uses VS Code's own runtime.
 | --- | --- |
 | `opencode_ask` | Research, review or plan, read-only: the plan agent (or `planAgent`) under the same enforced rules as an `@oc` turn. A turn whose rules cannot be verified is not sent. |
 | `opencode_dev` | Make a change with `devAgent`: edits files and runs commands. **Only with `"--dev"` added to the entry's `args`**; marked destructive, so a client can ask first. |
+| `opencode_btw` | A side question about a session (`question`, `sessionId`): answered from what the session holds, no tools, nothing added to it; it answers while the session runs. OpenCode 2. |
+| `opencode_undo` | Take the session's last prompt out, its file changes included, and name the files; again, the one before it. The next prompt makes it final. **Only with `"--dev"`**; refused while the session runs. OpenCode 2. |
+| `opencode_redo` | Put back what `opencode_undo` took out, one prompt at a time. **Only with `"--dev"`**. OpenCode 2. |
 | `opencode_wait` | The answer of a run that was still going when its call returned. |
 | `opencode_cancel` | Stop a run. |
 
 - **Arguments:** `prompt`; `folder` (absolute path; default: where the client started
   the server); `sessionId` (from an earlier result, to continue that conversation);
   `model` (`provider/model`).
+- **Figures.** A finished run's result carries the chat footer's figures as numbers in
+  `_meta["io.github.artsrun.oc-copilot/turn"]`: `ms`, `tokensPerSecond`, `ttftMs`,
+  `context`, `cost`, `tokensIn`, `tokensOut`.
 - **A long run does not hold the call.** After 100 s a call returns `status=running`
   and a `jobId`, and `opencode_wait` collects the answer. `"--wait-ms", "<n>"` in
   `args` changes that limit.
@@ -648,6 +654,18 @@ All under `opencodeCopilotBridge.`.
 
 The last five releases; the full history is `CHANGELOG.md` in the repository.
 
+### 0.0.253
+
+- **A spent quota hands off at once.** OpenCode does not retry a provider's quota error
+  (`provider.quota`: measured on 2.4.3 and 2.5.1 with a scripted `insufficient_quota`, one
+  model call and no retry). With another model in the chain (`fallbackModels`), the next one
+  continues the session at once; with none, the error says when the quota resets, when the
+  provider said, and a **Continue on …** chip leads. Check `RL`.
+- **MCP tools `opencode_btw`, `opencode_undo` and `opencode_redo`**: chat's `/btw`, `/undo`
+  and `/redo` for the Copilot harness. Undo and redo change files: only with `--dev`. Every
+  finished run's result carries the footer's figures in `_meta`. Check `MX`.
+- New `scripts/probe-provider-errors.js`: a quota error and a rate limit on a real 2.x.
+
 ### 0.0.252
 
 - **Fixed: multi-step OpenCode 2 turns sum token spend across every step while keeping
@@ -696,10 +714,4 @@ The last five releases; the full history is `CHANGELOG.md` in the repository.
   `failed` with its `sessionId`, not `refused`. Checks `PS`, `MP`.
 - **Diagnose says when the bridge cannot post its own spans** to `otlpEndpoint`
   (`localhost:4318` needs `http://`). Check `OT`.
-
-### 0.0.248
-
-- **Fixed: an `otlpEndpoint` the bridge cannot post to (`localhost:4318`, no scheme)
-  no longer fails a finished OpenCode 2 run and sends its prompt twice**; it costs one
-  log line. An error span carries no error text. Check `TP`.
 

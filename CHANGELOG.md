@@ -3,6 +3,29 @@
 Full release history, newest first; releases before the last one are condensed
 to their summary and headlines. The README ships the last five.
 
+### 0.0.253
+
+- **A spent quota hands off at once.** OpenCode 2 does not retry a provider's quota error:
+  measured on 2.4.3 and 2.5.1 with a scripted `insufficient_quota` (one model call, no retry
+  frame, `session.execution.failed` with `provider.quota` and `retryAfterMs`;
+  `scripts/probe-provider-errors.js`). The rate-limit handoff (0.0.251) counted retries, so a
+  quota failure ended the turn with no handoff and no chip. Now, with another model in the
+  chain, the next one continues the session at once; with none, the error says when the
+  quota resets and **Continue on …** leads. Check `RL`.
+- **MCP tools `opencode_btw`, `opencode_undo` and `opencode_redo`**: chat's `/btw`, `/undo`
+  and `/redo` for a client with no chat participants, over the same OpenCode 2 routes and one
+  step rule (`revertMove`, now shared with chat). Undo and redo change files: only with
+  `--dev`, and refused while the session runs. A finished run's result carries the footer's
+  figures as numbers in `_meta["io.github.artsrun.oc-copilot/turn"]` (`turnFigures`, which
+  the footer line is now written from). Check `MX`.
+- New `scripts/probe-provider-errors.js`, a nightly cell on 2.4.3 and 2.5.1.
+- Mutants, each red: no handoff on a spent quota, 1; the quota never noticed (0.0.252's
+  behaviour), 2; no reset time, 1; no chip after a spent quota, 1; undo and redo without
+  `--dev`, 1; no `_meta` figures, 1; the MCP undo blind to its own running job, 1; undo
+  always at the newest message, 5 (three `UR` in chat, two `MX`: one rule for both).
+- C2 (a plan turn refused on a resumed session, 2026-11-30): not reproduced. One hypothesis
+  measured and ruled out for chat (REFS 0.0.253).
+
 ### 0.0.252
 
 - **Fixed: multi-step OpenCode 2 turns now sum token spend across every step while keeping

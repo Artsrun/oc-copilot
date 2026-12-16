@@ -1,12 +1,13 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.contextOf = exports.RATE_LIMITED = void 0;
+exports.contextOf = exports.QUOTA_SPENT = exports.RATE_LIMITED = void 0;
 exports.emptyTokens = emptyTokens;
 exports.stepOutput = stepOutput;
 exports.toolFilePath = toolFilePath;
 exports.toolOutputBytes = toolOutputBytes;
 exports.finalizeStepStatuses = finalizeStepStatuses;
 exports.RATE_LIMITED = /rate[ _-]?limit|too many requests|\b429\b/i;
+exports.QUOTA_SPENT = /\bquota\b|insufficient_quota|usage[ _-]?limit/i;
 const contextOf = (t) => t ? t.total || (t.input ?? 0) + (t.output ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0) : 0;
 exports.contextOf = contextOf;
 function emptyTokens() {

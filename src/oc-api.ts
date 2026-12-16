@@ -85,6 +85,23 @@ export interface RevertedFile {
     status?: string;
 }
 
+/**
+ * Where `/undo` or `/redo` moves a session's staged revert (users newest first, 2.3.0+).
+ * Undo stages the newest message, or with one staged, the one before it. Redo stages the
+ * next newer one, or clears the revert at the newest; `undone` is the message it puts back.
+ * Nothing to do: no `stage` and no `clear`. Chat's commands and the MCP tools share it.
+ */
+export function revertMove(what: "undo" | "redo", state: RevertState): { stage?: RevertState["users"][number]; clear?: boolean; undone?: RevertState["users"][number] } {
+    const at = state.revert ? state.users.findIndex((u) => u.id === state.revert) : -1;
+    if (what === "undo") {
+        return { stage: state.revert ? (at >= 0 ? state.users[at + 1] : undefined) : state.users[0] };
+    }
+    if (!state.revert || at < 0) {
+        return {};
+    }
+    return at > 0 ? { stage: state.users[at - 1], undone: state.users[at] } : { clear: true, undone: state.users[at] };
+}
+
 // /btw, /undo and /redo use OpenCode 2's routes (2.4.3 measured, scripts/probe-revert-btw.js).
 const needsTwo = (what: string) => (): Promise<never> =>
     Promise.reject(Object.assign(new Error(`${what} needs OpenCode 2: this server is OpenCode 1`), { code: "ENEEDSOPENCODE2" }));

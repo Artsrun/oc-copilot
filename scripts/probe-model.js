@@ -15,6 +15,7 @@
 //   call:<name>           call the tool named <name>, or `<server>_<name>` (MCP), with {}
 //   slow                  stream one chunk every 250 ms for 20 s (cancel tests)
 //   ratelimit:<n>         answer HTTP 429 (Retry-After: 2) to the first <n> calls, then text
+//   quota                 answer HTTP 429 `insufficient_quota` (Retry-After: 3600) to every call
 // After a tool result it answers "Done. The tool said: <result>".
 //
 //   node scripts/probe-model.js [port] [log.jsonl]          standalone
@@ -142,6 +143,14 @@ function startScriptedModel({ port = 0, log } = {}) {
                     res.end(JSON.stringify({ error: { message: "Rate limit reached for scripted (probe)", type: "rate_limit_error" } }));
                     return;
                 }
+            }
+            // A spent quota, as OpenAI words it: 429 with `insufficient_quota`. OpenCode 2.5.1
+            // reads that code as QuotaExceeded, which it does not retry (its own bundle).
+            if (sc.kind === "action" && sc.action === "quota") {
+                record.status = 429;
+                res.writeHead(429, { "content-type": "application/json", "retry-after": "3600" });
+                res.end(JSON.stringify({ error: { message: "You exceeded your current quota (probe)", type: "insufficient_quota", code: "insufficient_quota" } }));
+                return;
             }
             let chunks;
             let delay = 5;

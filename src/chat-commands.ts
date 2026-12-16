@@ -3,7 +3,7 @@ import { config, formatBytes, logChannel, own, secs, stamp, truncate, untilStop 
 import { mark } from "./followups";
 import { resolveExecutable, runCapture } from "./proc";
 import { ensureServer, forgetDataFolderClash, isNotOpenCode1, knownServerBase, lastServeFailure, majorVersionNote, plainError } from "./net";
-import { RevertedFile, api, serverMajor } from "./oc-api";
+import { RevertedFile, api, revertMove, serverMajor } from "./oc-api";
 import { abortServerRun, compactSession, sessionBusy } from "./runs";
 import { discoverOpenCodeEnv, openCodeConfigModel, summariseEnv } from "./env";
 import { planTimeout } from "./prompt";
@@ -404,11 +404,11 @@ async function undoRedo(p: ControlProps, what: "undo" | "redo"): Promise<vscode.
             failed(p, slash, Object.assign(new Error("SessionBusy"), { status: 409 }));
             return { metadata: { kind: what } };
         }
-        const { revert, users } = await api(base).sessionRevertState(p.cwd, id, 5000);
-        const at = revert ? users.findIndex((u) => u.id === revert) : -1;
+        const state = await api(base).sessionRevertState(p.cwd, id, 5000);
+        const { revert } = state;
+        const move = revertMove(what, state);
         if (what === "undo") {
-            // Newest first: no revert → the newest message; one staged → the one before it.
-            const target = revert ? (at >= 0 ? users[at + 1] : undefined) : users[0];
+            const target = move.stage;
             if (!target) {
                 p.response.markdown(revert ? `Nothing more to undo in \`${id}\`: its first message is undone already. \`/redo\` puts it back.` : `Nothing to undo — \`${id}\` has no message yet.`);
                 return { metadata: { kind: revert ? "undo" : "idle" } };
@@ -423,21 +423,22 @@ async function undoRedo(p: ControlProps, what: "undo" | "redo"): Promise<vscode.
             );
             return { metadata: { kind: "undo" } };
         }
-        if (!revert || at < 0) {
+        const undone = move.undone;
+        if (!undone) {
             p.response.markdown(`Nothing to redo in \`${id}\`: nothing is undone${revert ? "" : ", or a message after `/undo` made it final"}.`);
             return { metadata: { kind: "redo" } };
         }
         // One step forward: the boundary to the next newer message, or none at all.
-        const next = at > 0 ? users[at - 1] : undefined;
+        const next = move.stage;
         if (next) {
             const files = await api(base).sessionRevert(p.cwd, id, next.id, 15000);
             logChannel.appendLine(`[${stamp()}] redo: ${id} forward to before ${next.id}, still undone: ${files.map((f) => f.file).join(", ") || "none"}`);
-            p.response.markdown(`${mark("ok")} Put back "${truncate(users[at].text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`. Still undone after it: "${truncate(next.text.replace(/\s+/g, " ").trim(), 60)}" — \`/redo\` again for that.`);
+            p.response.markdown(`${mark("ok")} Put back "${truncate(undone.text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`. Still undone after it: "${truncate(next.text.replace(/\s+/g, " ").trim(), 60)}" — \`/redo\` again for that.`);
             return { metadata: { kind: "undo" } };
         }
         await api(base).sessionUnrevert(p.cwd, id, 15000);
         logChannel.appendLine(`[${stamp()}] redo: ${id} revert cleared`);
-        p.response.markdown(`${mark("ok")} Put back "${truncate(users[at].text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`, files included. Nothing is undone now.`);
+        p.response.markdown(`${mark("ok")} Put back "${truncate(undone.text.replace(/\s+/g, " ").trim(), 60)}" in \`${id}\`, files included. Nothing is undone now.`);
         return { metadata: { kind: "redo" } };
     } catch (error) {
         failed(p, slash, error);

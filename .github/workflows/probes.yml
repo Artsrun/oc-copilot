@@ -114,6 +114,15 @@ jobs:
             package: "@opencode/cli@2.5.1"
             probe: scripts/probe-revert-btw.js
             optional: false
+          # A spent quota and a rate limit on the event stream (0.0.253).
+          - cell: opencode 2.5.1 (pinned) · provider errors
+            package: "@opencode/cli@2.5.1"
+            probe: scripts/probe-provider-errors.js
+            optional: false
+          - cell: opencode 2.4.3 (pinned) · provider errors
+            package: "@opencode/cli@2.4.3"
+            probe: scripts/probe-provider-errors.js
+            optional: false
           - cell: opencode 2 latest
             package: "@opencode/cli@latest"
             probe: scripts/probe-opencode2.js

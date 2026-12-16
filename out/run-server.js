@@ -118,6 +118,13 @@ async function runServer(options, run) {
             const text = typeof err === "string" ? err : err?.message ?? err?.name ?? "unknown session error";
             metrics.error = text;
             core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] ${(0, followups_1.mark)("fail")} session.error: ${metrics.error}`);
+            if ((typeof err === "object" && err?.name === "provider.quota") || metrics_1.QUOTA_SPENT.test(text)) {
+                metrics.quotaExceeded = true;
+                const wait = typeof err === "object" ? err.data?.retryAfterMs : undefined;
+                if (typeof wait === "number" && wait > 0) {
+                    metrics.retryAfterMs = wait;
+                }
+            }
         }
         if (part && (type === "message.part.updated" || type === undefined || type.startsWith("message"))) {
             (0, run_steps_1.applyServerPart)(part, metrics, options, started, emitted, tools, cursor);

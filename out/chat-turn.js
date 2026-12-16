@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.runTurn = runTurn;
+exports.waitFor = waitFor;
 const core_1 = require("./core");
 const host_1 = require("./host");
 const followups_1 = require("./followups");
@@ -184,9 +185,9 @@ async function runAttempts(t, live, ready) {
         if (handingOff) {
             (0, context_1.emitAnswerParts)(response, linker.flush());
             const label = attemptModel ?? "OpenCode default";
-            const rateLimited = Boolean(metrics?.rateLimited);
-            beat.phase(`${rateLimited ? "Rate-limited" : "Timed out"} — handing off to ${label}`);
-            core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] handoff → ${label}` + (rateLimited ? " (rate limit)" : "") + (sessionId ? ` (session ${sessionId})` : ""));
+            const why = metrics?.quotaExceeded ? "quota" : metrics?.rateLimited ? "rate limit" : undefined;
+            beat.phase(`${why === "quota" ? "Quota spent" : why ? "Rate-limited" : "Timed out"} — handing off to ${label}`);
+            core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] handoff → ${label}` + (why ? ` (${why})` : "") + (sessionId ? ` (session ${sessionId})` : ""));
         }
         answer = "";
         streamed = false;
@@ -300,6 +301,9 @@ async function runAttempts(t, live, ready) {
         else if (runOpts.attachUrl && sessionId && metrics.timedOut) {
             await (0, runs_1.abortServerRun)(runOpts.attachUrl, sessionId, cwd, metrics.stuckTool ? `${metrics.stuckTool} stuck` : "timed out");
         }
+        if (metrics.quotaExceeded && !token.isCancellationRequested && attempt < chain.length - 1) {
+            continue;
+        }
         if (!metrics.timedOut || token.isCancellationRequested || attempt === chain.length - 1) {
             break;
         }
@@ -344,7 +348,8 @@ async function finishTurn(t, live, outcome) {
         core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] ${(0, followups_1.mark)("stop")} stopped by the user after ${(0, core_1.secs)(metrics.totalMs)}; the session is kept`);
     }
     if (metrics?.error) {
-        response.markdown(refusal ? `\n\n> ${(0, followups_1.mark)("fail")} ${metrics.error}` : `\n\n> ${(0, followups_1.mark)("fail")} OpenCode reported an error: \`${metrics.error}\``);
+        const resets = metrics.quotaExceeded && metrics.retryAfterMs ? ` · resets in ${waitFor(metrics.retryAfterMs)}` : "";
+        response.markdown(refusal ? `\n\n> ${(0, followups_1.mark)("fail")} ${metrics.error}` : `\n\n> ${(0, followups_1.mark)("fail")} OpenCode reported an error: \`${metrics.error}\`${resets}`);
     }
     const cutOff = Boolean(metrics && !metrics.error && !metrics.timedOut && !metrics.cancelled && metrics.finishReason === "length");
     if (cutOff) {
@@ -421,9 +426,11 @@ async function finishTurn(t, live, outcome) {
             : `${Math.round(contextTokens / 1000)}k`
         : undefined;
     const limitedModel = chain[lastAttempt] ?? metrics?.model ?? state.lastModel;
-    const switchModel = metrics?.rateLimits && (metrics.cancelled || metrics.error || metrics.timedOut) ? (0, models_1.modelAfterRateLimit)(limitedModel) : undefined;
+    const switchModel = (metrics?.rateLimits || metrics?.quotaExceeded) && (metrics.cancelled || metrics.error || metrics.timedOut) ? (0, models_1.modelAfterRateLimit)(limitedModel) : undefined;
     if (switchModel) {
-        core_1.logChannel.appendLine(`[${(0, core_1.stamp)()}] rate-limited on ${limitedModel ?? "the default model"} (${metrics?.rateLimits} retries): offering ${switchModel}`);
+        core_1.logChannel.appendLine(metrics?.quotaExceeded
+            ? `[${(0, core_1.stamp)()}] quota spent on ${limitedModel ?? "the default model"}${metrics.retryAfterMs ? ` (resets in ${waitFor(metrics.retryAfterMs)})` : ""}: offering ${switchModel}`
+            : `[${(0, core_1.stamp)()}] rate-limited on ${limitedModel ?? "the default model"} (${metrics?.rateLimits} retries): offering ${switchModel}`);
     }
     const failedTask = metrics?.failedTasks?.[0];
     const backgroundTask = metrics?.backgroundTasks?.[0];
@@ -516,5 +523,17 @@ async function failTurn(t, live, error) {
                 : {})
         }
     };
+}
+function waitFor(ms) {
+    const minutes = Math.round(ms / 60000);
+    if (ms < 60000) {
+        return `${Math.max(1, Math.round(ms / 1000))} s`;
+    }
+    if (minutes < 60) {
+        return `${minutes} min`;
+    }
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return m ? `${h} h ${m} min` : `${h} h`;
 }
 //# sourceMappingURL=chat-turn.js.map

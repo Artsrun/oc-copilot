@@ -5,7 +5,7 @@ import { delay, logChannel, stamp, truncate } from "./core";
 import { mark } from "./followups";
 import { connectSse, ensureServer, markPromptSent, sessionIdFromEvent } from "./net";
 import { api } from "./oc-api";
-import { RATE_LIMITED, RunMetrics, RunOptions, StepRecord, TokenUsage, contextOf } from "./metrics";
+import { QUOTA_SPENT, RATE_LIMITED, RunMetrics, RunOptions, StepRecord, TokenUsage, contextOf } from "./metrics";
 import { watchFamily } from "./asks";
 import { EmitCursor, addSubagents, applyPartDelta, applyServerPart, blankMetrics, noteModel, notePartKind, partDeltaOf, providerRetryOf } from "./run-steps";
 import { abortChildren, applyTurnPermission, assertReadOnly, noteTurnPermission, serverEnforcement, sessionPath, sessionRules } from "./server-session";
@@ -163,6 +163,14 @@ async function runServer(options: RunOptions, run: RunTrace): Promise<RunMetrics
                     typeof err === "string" ? err : err?.message ?? err?.name ?? "unknown session error";
                 metrics.error = text;
                 logChannel.appendLine(`[${stamp()}] ${mark("fail")} session.error: ${metrics.error}`);
+                // Not retried by OpenCode (2.4.3, 2.5.1): a chain hands off at once (chat-turn).
+                if ((typeof err === "object" && err?.name === "provider.quota") || QUOTA_SPENT.test(text)) {
+                    metrics.quotaExceeded = true;
+                    const wait = typeof err === "object" ? (err as { data?: { retryAfterMs?: unknown } }).data?.retryAfterMs : undefined;
+                    if (typeof wait === "number" && wait > 0) {
+                        metrics.retryAfterMs = wait;
+                    }
+                }
             }
             if (part && (type === "message.part.updated" || type === undefined || type.startsWith("message"))) {
                 applyServerPart(part, metrics, options, started, emitted, tools, cursor);
