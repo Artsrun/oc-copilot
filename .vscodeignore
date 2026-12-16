@@ -56,6 +56,8 @@ scripts/probe-mcp.js
 scripts/probe-ahp.js
 scripts/probe-revert-btw.js
 scripts/probe-provider-errors.js
+scripts/probe-copilot-cli.js
+scripts/triage-ports.js
 scripts/record-wire-fixtures.js
 scripts/check-vscode-api.js
 scripts/fixtures/**

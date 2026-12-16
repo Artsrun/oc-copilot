@@ -103,6 +103,9 @@ function writeFake(name, events, extraJs) {
         // key order, then the tool-output allow it appends (1.19.0 measured) —
         // before the argv record, so lastArgv stays the run. Fakes that script
         // their own listing (PA) keep it.
+        // OCB_TRIAGE_LOG (0.0.254): every fake run, by fake and major, for scripts/triage-ports.js.
+        "if (process.env.OCB_TRIAGE_LOG) fs.appendFileSync(process.env.OCB_TRIAGE_LOG, JSON.stringify({ t: Date.now(), fake: " + JSON.stringify(name) +
+        ", two: " + JSON.stringify((extraJs || "").includes("fake-opencode2")) + ", version: process.argv.includes('--version'), sub: process.argv[2] ?? null }) + '\\n');\n" +
         ((extraJs || "").includes("'agent'") ? "" : FAKE_AGENT_LIST) +
         "put(" +
         JSON.stringify(argvFile) +
@@ -197,27 +200,6 @@ const inflight = writeFake(
     ],
     "setTimeout(() => {}, 5000);\n"
 );
-
-const fat = writeFake("fake-fat.js", [
-    {
-        type: "tool_use",
-        sessionID: "ses_fat",
-        part: {
-            tool: "bash",
-            state: {
-                input: { command: "git diff origin/dev-newplat" },
-                output: "X".repeat(300000),
-                time: { start: 0, end: 50 }
-            }
-        }
-    },
-    { type: "text", sessionID: "ses_fat", part: { text: "Diff is large." } },
-    {
-        type: "step_finish",
-        sessionID: "ses_fat",
-        part: { reason: "stop", cost: 0.01, tokens: { input: 10, output: 4, reasoning: 0, total: 14, cache: { read: 0, write: 0 } } }
-    }
-]);
 
 const settings = {
     executable: happy,
@@ -663,7 +645,11 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
 
 (async () => {
     const checks = suiteChecks;
-    const add = (name, ok) => checks.push([name, ok]);
+    const add = (name, ok) => {
+        checks.push([name, ok]);
+        // OCB_TRIAGE_LOG: when each check was added, so a fake run is counted for the check after it.
+        if (process.env.OCB_TRIAGE_LOG) fs.appendFileSync(process.env.OCB_TRIAGE_LOG + ".checks", JSON.stringify({ t: Date.now(), name: String(name) }) + "\n");
+    };
 
     // AR: a fake's records are renamed into place, never rewritten in place (see writeFake).
     {
@@ -710,9 +696,55 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
             wdClean.status === 0 && wdClean.ms < 10000 && !/WATCHDOG/.test(wdClean.out));
     }
 
+    // OpenCode 2 as a group's OpenCode (0.0.243, AGENTS §1: the suite moves to the 2.x fake
+    // before 1.x code goes). `oc2Use` runs a block on the fake 2.x server — its own record
+    // of requests, its server stopped after — and puts the 1.x settings back. A prompt's
+    // `[[script:<name>]]` plays `oc2Script(name, spec)`'s events inside a recorded turn.
+    const oc2Record = path.join(work, "oc2-record.jsonl");
+    const oc2Scripts = path.join(work, "oc2-scripts");
+    fs.mkdirSync(oc2Scripts, { recursive: true });
+    process.env.FAKE_OC2_SCRIPT_DIR = oc2Scripts;
+    const oc2Fake = writeFake("fake-oc2-groups.js", [], `if (!process.argv.includes('--version') || true) require(${JSON.stringify(path.join(__dirname, "fixtures", "fake-opencode2.js"))})(process.argv);\n`);
+    const oc2Reqs = () => (fs.existsSync(oc2Record) ? fs.readFileSync(oc2Record, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+    // What reached OpenCode: each prompt's session and text, and the sessions created.
+    const oc2Prompts = () => oc2Reqs().filter((r) => r.method === "POST" && /^\/api\/session\/[^/]+\/prompt$/.test(r.path ?? "")).map((r) => ({ session: r.path.split("/")[3], text: String(r.body?.text ?? "") }));
+    const oc2Created = () => oc2Reqs().filter((r) => r.method === "POST" && r.path === "/api/session").length;
+    const oc2Script = (name, spec) => fs.writeFileSync(path.join(oc2Scripts, `${name}.json`), JSON.stringify(spec));
+    const oc2Use = async (block, defaultScript) => {
+        const saved = { executable: settings.executable, serverPort: settings.serverPort, transport: settings.transport, serverStartupPollMs: settings.serverStartupPollMs, opencode2: settings.opencode2 };
+        const savedRecord = process.env.FAKE_OC2_RECORD;
+        const savedScript = process.env.FAKE_OC2_SCRIPT;
+        process.env.FAKE_OC2_RECORD = oc2Record;
+        if (defaultScript) process.env.FAKE_OC2_SCRIPT = defaultScript;
+        else delete process.env.FAKE_OC2_SCRIPT;
+        fs.rmSync(oc2Record, { force: true });
+        Object.assign(settings, { executable: oc2Fake, serverPort: 0, transport: "server", serverStartupPollMs: 50, opencode2: true });
+        try {
+            return await block();
+        } finally {
+            ext.deactivate();
+            Object.assign(settings, saved);
+            if (savedRecord === undefined) delete process.env.FAKE_OC2_RECORD;
+            else process.env.FAKE_OC2_RECORD = savedRecord;
+            if (savedScript === undefined) delete process.env.FAKE_OC2_SCRIPT;
+            else process.env.FAKE_OC2_SCRIPT = savedScript;
+        }
+    };
+
+    // A (0.0.254: on OpenCode 2): the happy turn as 2.x streams it — a thought, two tools, the answer.
+    oc2Script("a-happy", { events: [
+        { reasoning: "Thinking about the redirect bug.\nNeed to inspect login.ts." },
+        { tool: "grep", input: { pattern: "redirect" }, output: "src/login.ts:41: res.redirect('/')" },
+        { tool: "read", input: { filePath: "src/login.ts" }, output: "export function login() {}" },
+        { text: "The redirect loop comes from a stale cookie." }
+    ] });
     const a = stream();
-    await global.__handler({ prompt: "Why does login redirect loop?" }, {}, a.response, a.token);
+    const aSent = await oc2Use(async () => {
+        await global.__handler({ prompt: "Why does login redirect loop? [[script:a-happy]]" }, {}, a.response, a.token);
+        return oc2Prompts();
+    });
     const chat = a.chatMarkdown.join("");
+    add(`A the turn reached OpenCode 2 as one prompt (${aSent.length})`, aSent.length === 1 && /Why does login redirect loop\?/.test(aSent[0].text));
 
     add("A chat has no <details>", !/<details>/i.test(chat));
     add("A chat contains answer", chat.includes("stale cookie"));
@@ -781,30 +813,33 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     add("C `~/` in executable is the home folder", tildeTarget === path.join(tildeHome, ".opencode1", "node_modules", ".bin", "opencode"));
 
     // D: only last in-flight step is timeout
-    settings.executable = inflight;
-    // Long enough for node to boot and emit both tool events on Windows, short
-    // enough to cap while the fake is still holding the process open.
+    // On OpenCode 2 (0.0.254): a run that is still in a tool when the wall-clock cap hits.
     settings.timeoutMs = 2000;
     memento.clear();
+    oc2Script("d-hold", { hold: true, events: [{ tool: "bash", input: { command: "git diff" }, output: "" }] });
     const d = stream();
-    await global.__handler({ prompt: "diff please" }, {}, d.response, d.token);
+    const dAborts = await oc2Use(async () => {
+        await global.__handler({ prompt: "diff please [[script:d-hold]]" }, {}, d.response, d.token);
+        return oc2Reqs().filter((r) => /\/interrupt$/.test(r.path ?? "")).length;
+    });
     const chatD = d.chatMarkdown.join("");
-    add("D a capped run still answers instead of going silent", chatD.trim().length > 0);
+    add(`D a capped run still answers instead of going silent, and stops the run (${dAborts} interrupt)`, chatD.trim().length > 0 && /wall-clock cap|stopped after/.test(chatD) && dAborts >= 1);
 
     // E: the context warning went out with the nerd surface; a fat run must
     // still answer normally.
+    // On OpenCode 2 (0.0.254): a 300 KB tool output, then the answer.
     settings.timeoutMs = 30000;
-    settings.executable = fat;
     memento.clear();
+    oc2Script("e-fat", { events: [{ tool: "bash", input: { command: "git diff" }, output: "+".repeat(300 * 1024) }, { text: "Diff is large." }] });
     const e = stream();
-    await global.__handler({ prompt: "show the diff" }, {}, e.response, e.token);
-    add("E a run with a 300 KB tool output still shows its answer", e.chatMarkdown.join("").includes("Diff is large."));
-
-    settings.executable = happy;
-    memento.clear();
     const e2 = stream();
-    await global.__handler({ prompt: "Why does login redirect loop?" }, {}, e2.response, e2.token);
-    add("E small tool output does not warn", !e2.chatMarkdown.join("").includes(M.warn));
+    await oc2Use(async () => {
+        await global.__handler({ prompt: "show the diff [[script:e-fat]]" }, {}, e.response, e.token);
+        memento.clear();
+        await global.__handler({ prompt: "Why does login redirect loop? [[script:a-happy]]" }, {}, e2.response, e2.token);
+    });
+    add("E a run with a 300 KB tool output still shows its answer", e.chatMarkdown.join("").includes("Diff is large."));
+    add("E small tool output does not warn", e2.chatMarkdown.join("").includes("stale cookie") && !e2.chatMarkdown.join("").includes(M.warn));
 
     // F: id-less parts, second shorter
     const emitted = new Map();
@@ -883,40 +918,6 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     await global.__handler({ prompt: "/new" }, {}, i5.response, i5.token);
     add("I typed /new still works", i5.chatMarkdown.join("").includes("fresh OpenCode session"));
 
-    // OpenCode 2 as a group's OpenCode (0.0.243, AGENTS §1: the suite moves to the 2.x fake
-    // before 1.x code goes). `oc2Use` runs a block on the fake 2.x server — its own record
-    // of requests, its server stopped after — and puts the 1.x settings back. A prompt's
-    // `[[script:<name>]]` plays `oc2Script(name, spec)`'s events inside a recorded turn.
-    const oc2Record = path.join(work, "oc2-record.jsonl");
-    const oc2Scripts = path.join(work, "oc2-scripts");
-    fs.mkdirSync(oc2Scripts, { recursive: true });
-    process.env.FAKE_OC2_SCRIPT_DIR = oc2Scripts;
-    const oc2Fake = writeFake("fake-oc2-groups.js", [], `if (!process.argv.includes('--version') || true) require(${JSON.stringify(path.join(__dirname, "fixtures", "fake-opencode2.js"))})(process.argv);\n`);
-    const oc2Reqs = () => (fs.existsSync(oc2Record) ? fs.readFileSync(oc2Record, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-    // What reached OpenCode: each prompt's session and text, and the sessions created.
-    const oc2Prompts = () => oc2Reqs().filter((r) => r.method === "POST" && /^\/api\/session\/[^/]+\/prompt$/.test(r.path ?? "")).map((r) => ({ session: r.path.split("/")[3], text: String(r.body?.text ?? "") }));
-    const oc2Created = () => oc2Reqs().filter((r) => r.method === "POST" && r.path === "/api/session").length;
-    const oc2Script = (name, spec) => fs.writeFileSync(path.join(oc2Scripts, `${name}.json`), JSON.stringify(spec));
-    const oc2Use = async (block, defaultScript) => {
-        const saved = { executable: settings.executable, serverPort: settings.serverPort, transport: settings.transport, serverStartupPollMs: settings.serverStartupPollMs, opencode2: settings.opencode2 };
-        const savedRecord = process.env.FAKE_OC2_RECORD;
-        const savedScript = process.env.FAKE_OC2_SCRIPT;
-        process.env.FAKE_OC2_RECORD = oc2Record;
-        if (defaultScript) process.env.FAKE_OC2_SCRIPT = defaultScript;
-        else delete process.env.FAKE_OC2_SCRIPT;
-        fs.rmSync(oc2Record, { force: true });
-        Object.assign(settings, { executable: oc2Fake, serverPort: 0, transport: "server", serverStartupPollMs: 50, opencode2: true });
-        try {
-            return await block();
-        } finally {
-            ext.deactivate();
-            Object.assign(settings, saved);
-            if (savedRecord === undefined) delete process.env.FAKE_OC2_RECORD;
-            else process.env.FAKE_OC2_RECORD = savedRecord;
-            if (savedScript === undefined) delete process.env.FAKE_OC2_SCRIPT;
-            else process.env.FAKE_OC2_SCRIPT = savedScript;
-        }
-    };
 
     // J: attached files become a context block AND clickable references.
     memento.clear();

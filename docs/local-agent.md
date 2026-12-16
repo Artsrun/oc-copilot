@@ -179,6 +179,23 @@ protocol does it give the server, how long may one call run, does Stop arrive.
 The server's log answers most of them: `oc-mcp.log`, beside the server in the
 extension's global storage (the copied entry names the path).
 
+- **A0 (H1, about 10 minutes, do this first).** The Copilot CLI runs the same Copilot SDK
+  runtime as the harness and reads the same `mcp-config.json`, so most of this part can be
+  scripted. With the Copilot CLI installed and signed in (`copilot --version` answers):
+
+  ```text
+  npm run compile
+  node scripts/probe-copilot-cli.js opencode copilot
+  ```
+
+  It adds the bridge's server for one session only (`--additional-mcp-config`, under the
+  name `opencode-probe`): the owner's `mcp-config.json` is not touched. OpenCode runs on
+  the scripted model; Copilot's model is the owner's, five prompts in all. Paste every
+  line it prints, and say which rows are `INCONCLUSIVE`. If the first row fails with
+  nothing listed, paste the end of `oc-mcp-plain.log` from the folder it names. A2–A8
+  below are still wanted for what a headless run cannot show: the confirmation before
+  `opencode_dev`, Stop, and the chat itself.
+
 - **A1.** Back up `.copilot/mcp-config.json` in the home folder if it exists. The
   owner runs **OpenCode: Copy MCP Config for Copilot**; merge the copied
   `mcpServers.opencode` entry into that file. Then run the entry's server with
@@ -213,8 +230,7 @@ extension's global storage (the copied entry names the path).
 - **A9.** gitScan, this extension's other MCP server: in a fresh window, is
   `gitScan` in the Copilot chat's tool list? The owner runs **MCP: List
   Servers** once; is it there now?
-- **A10.** Optional, if the Copilot CLI is installed: does it list the same four
-  tools from the same file?
+- **A10.** Covered by A0.
 
 Leave the entry in place if the owner wants to keep using it; otherwise restore
 the backup.
