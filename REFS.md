@@ -5,6 +5,46 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## OpenCode 2.5.1: every probe passes; this workspace's git skips repository hooks (2026-12-16)
+
+**Dated 2026-12-16.** Linux, Node 22.23.5, the scripted model, `out/` at 0.0.252. `@opencode/cli`
+2.5.1 (npm `latest`, published 2026-12-09; 2.4.4–2.4.6 and 2.5.0 came between it and 2.4.3) and
+`opencode-ai` 1.19.5 for the data-folder probe.
+
+| Probe | 2.5.1 |
+| --- | --- |
+| `probe-opencode2.js` | `ALL 30 ROWS AS EXPECTED` |
+| `probe-revert-btw.js` | `ALL 25 ROWS AS EXPECTED` |
+| `probe-readonly.js` | `ALL 9 ROWS AS EXPECTED` |
+| `probe-mcp.js` | `ALL 19 ROWS AS EXPECTED` (`server=opencode-bridge 0.0.252`) |
+| `probe-data-folder.js` (1.19.5 then 2.5.1) | `ALL 11 ROWS AS EXPECTED` |
+
+2.5.1 is a pinned nightly cell for each of them, as 2.4.3 is.
+
+- **2.5.0 says forks and reverts now start from the instruction state at their boundary.** The
+  staged-revert rows read as on 2.4.3: a stage lists the turn's file and takes it out, a second
+  stage moves the boundary back, `DELETE` puts it all back, a prompt commits the stage first, and
+  a running session answers 409 `SessionBusyError`. `always` is still saved project-wide, and a
+  session `PATCH` still replaces the rules.
+- **2.5.1 reports Claude Agent plan limits as a quota error with its reset time and does not
+  retry it** (changelog). Read from the code, not run against that provider: the bridge counts a
+  rate limit only on retry events (`providerRetryOf`, then `RATE_LIMITED`), so such an error ends
+  the attempt with `metrics.error`, `rateLimits` stays 0, `runAttempts` hands off only when
+  `timedOut`, and the Continue on chip needs a counted rate limit. So it gets no handoff and no chip.
+- **2.5.0 tightens `plugin.use`**: a Git or URL plugin source needs an allow rule for that exact
+  source, and wildcards no longer match one. `probe-ahp.js` passes `opencode-ahp` as a package
+  folder, not a Git or URL source. Not run on 2.5.1.
+
+**The suite in this workspace: 1451 of 1454.** The three red checks are the `GS` controls
+"… fixture executes when the protection is removed". This workspace's `git` on `PATH` is a
+wrapper script ahead of `/usr/bin/git`. Under it a repository's `core.fsmonitor` hook did not
+run (`GIT_TRACE`: the wrapper reads the repository's config, then `git status`), with or without
+the global config. The same hook script ran when called directly. The three "never executed"
+checks beside them are green. This is not a code finding, and CI on three systems is the record
+for these checks.
+
+---
+
 ## out/ on Windows: every build read as 46 modified files (2026-12-07)
 
 **Dated 2026-12-07.** From the owner's Windows machine (git 2.37.2.windows.2, `core.autocrlf`
