@@ -132,7 +132,10 @@ module.exports = (argv) => {
         const tpl = wire.turns.text.frames.map((f) => JSON.parse(f));
         const at = (type) => tpl.findIndex((f) => f.type === type);
         const msg = tpl[at("session.step.started")].data.assistantMessageID;
-        const frame = (type, data) => JSON.stringify({ id: `evt_s${type}${Math.random().toString(36).slice(2, 8)}`, created: Date.now(), type, data: { sessionID: "ses_ROOT", assistantMessageID: msg, ...data } });
+        let stepSeq = 0;
+        let stepOpen = true;
+        let curMsg = msg;
+        const frame = (type, data) => JSON.stringify({ id: `evt_s${type}${Math.random().toString(36).slice(2, 8)}`, created: Date.now(), type, data: { sessionID: "ses_ROOT", assistantMessageID: curMsg, ...data } });
         const body = [];
         let ordinal = 0;
         let open = "";
@@ -141,7 +144,15 @@ module.exports = (argv) => {
             if (open) ordinal += 1;
             open = "";
         };
+        const ensureStep = () => {
+            if (!stepOpen) {
+                curMsg = `${msg}_${stepSeq}`;
+                body.push(frame("session.step.started", { agent: "plan", model: { id: "scripted", providerID: "probe", variant: "default" }, snapshot: "", started: Date.now() }));
+                stepOpen = true;
+            }
+        };
         spec.events.forEach((e, i) => {
+            ensureStep();
             if (typeof e.reasoning === "string") {
                 if (open !== "reasoning") { close(); open = "reasoning"; body.push(frame("session.reasoning.started", { ordinal })); }
                 body.push(frame("session.reasoning.delta", { ordinal, delta: e.reasoning }));
@@ -153,6 +164,11 @@ module.exports = (argv) => {
             } else if (e.retry) {
                 close();
                 body.push(frame("session.retry.scheduled", { attempt: e.retry.attempt, at: Date.now() + 2000, error: { type: "provider.rate-limit", message: e.retry.message ?? "Rate limit reached" } }));
+            } else if (e.step) {
+                close();
+                stepSeq += 1;
+                stepOpen = false;
+                body.push(frame("session.step.ended", { finish: e.step.finish ?? "tool-calls", rawFinish: e.step.finish ?? "tool_calls", tokens: e.step.tokens ?? { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }, cost: e.step.cost ?? 0, snapshot: "", files: [] }));
             } else if (e.tool) {
                 close();
                 const id = `call_s${i}`;
@@ -166,7 +182,7 @@ module.exports = (argv) => {
             ? wire.turns.interrupt.frames.slice(wire.turns.interrupt.frames.findIndex((f) => f.includes('"type":"session.step.failed"')))
             : spec.fail
                 ? [frame("session.execution.failed", { error: spec.fail })]
-                : wire.turns.text.frames.slice(at("session.text.ended") + 1);
+                : wire.turns.text.frames.slice(at(!stepOpen ? "session.step.ended" : "session.text.ended") + 1);
         return { frames: [...head, ...body, ...tail], pace: Number(spec.paceMs) || 0, hold: Boolean(spec.hold) };
     };
     const kindOf = (text) => (/probe:initfail/.test(text) ? "initfail" : /probe:ratelimit/.test(text) ? "retry" : /probe:slow/.test(text) ? "interrupt" : /probe:task@/.test(text) ? "subagent" : /probe:bash/.test(text) ? "permission" : "text");
@@ -270,18 +286,20 @@ module.exports = (argv) => {
                 const edits = String(json?.text ?? "").match(/\[\[edits:([^\]]+)\]\]/)?.[1];
                 s.messages = [...(s.messages ?? []), { id: `msg_fakeUser${String((s.messages ?? []).length + 1).padStart(4, "0")}${sid.slice(-6)}`, text: String(json?.text ?? ""), time: { created: Date.now() }, files: edits ? edits.split(",") : [] }];
                 const kind = kindOf(String(json?.text ?? ""));
+                const scriptName = String(json?.text ?? "").match(/\[\[script:([\w-]+)\]\]/)?.[1] ?? process.env.FAKE_OC2_SCRIPT;
                 // 2.0.18 on a project with instruction files (live, 2026-10-29): the run fails before the prompt is delivered.
                 const turn = kind === "initfail"
                     ? { frames: ["session.inbox.enqueued", "session.execution.started", "session.execution.failed"].map((type, i) => JSON.stringify({
                         id: `evt_initfail${i}`, created: Date.now(), type,
                         data: { sessionID: "ses_ROOT", ...(type === "session.inbox.enqueued" ? { inboxID: "msg_initfail" } : {}), ...(type === "session.execution.failed" ? { error: { type: "instructions.unavailable", message: "Instruction initialization blocked by unavailable sources: core/instructions" } } : {}) }
                     })) }
-                    : /\[\[script:[\w-]+\]\]/.test(String(json?.text ?? "")) && scriptFor(String(json.text).match(/\[\[script:([\w-]+)\]\]/)[1], s)
-                        ? scripted(String(json.text).match(/\[\[script:([\w-]+)\]\]/)[1])
+                    : scriptName && scriptFor(scriptName, s)
+                        ? scripted(scriptName)
                         : wire.turns[kind];
                 // `[[say:<text>]]` (0.0.243): the recorded answer says <text> instead.
                 const say = String(json?.text ?? "").match(/\[\[say:([^\]]+)\]\]/)?.[1];
                 const frames = turn.frames.map((f) => f.split("ses_ROOT").join(sid).replace(/ses_CHILD(\d+)/g, (_, k) => `${sid}c${k}`))
+                    .map((f) => (s.model?.id && s.model?.providerID ? f.split('"model":{"id":"scripted","providerID":"probe","variant":"default"}').join(`"model":${JSON.stringify({ id: s.model.id, providerID: s.model.providerID, variant: s.model.variant ?? "default" })}`) : f))
                     .map((f) => (say ? f.split("Hello from the scripted model.").join(JSON.stringify(say).slice(1, -1)) : f));
                 const inbox = JSON.parse(frames.find((f) => f.includes('"type":"session.inbox.enqueued"'))).data.inboxID;
                 turns.set(sid, { frames, at: 0, kind: turn.hold ? "interrupt" : kind, pace: turn.pace ?? 0 });

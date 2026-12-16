@@ -20,7 +20,8 @@ groups move from the 1.x CLI fakes (`transport: "cli"`, `writeFake`) to the 2.x 
 (`scripts/fixtures/fake-opencode2.js`) one green commit at a time, and only then do the
 CLI transport, 1.x routes and the `opencode2`/`transport` settings go. New code targets
 2.x; never delete a 1.x path while a check still drives it. Ported: `S`, `GA` (end to
-end), `JA`, `J`, `T`, `CA`, `CB`, `CC`, `AL`, `SN`, `LB`, `FK` (its turn), `IL`. `JH` is not
+end), `JA`, `J`, `T`, `U`, `X`, `CA`, `CB`, `CC`, `LN`, `CX`, `AP`, `SG`, `BK`, `AL`,
+`SN`, `PL`, `CL`, `LB`, `FK` (its turn), `IL`. `JH` is not
 ported: `debugLog` gates only the CLI runner's delta lines, so it goes with the CLI.
 A ported group asserts what crossed 2.x's boundary, and a mutant per group turned it red
 before its green was trusted.
@@ -179,9 +180,9 @@ does not run the suite.
 
 CI runs the same gate (`.github/workflows/ship.yml`: Linux, Windows, macOS, every
 push and pull request) and, nightly, the real-binary probes, one job per
-OpenCode version (`probes.yml`: 1.19.0, 1.19.5, 1.19.6, 2.0.29, 2.2.5, 2.2.7, 2.3.0, 2.3.2 and 2.4.3 must pass, the latest 2.x may fail;
-one job per 2.x for `probe-data-folder.js`; `probe-mcp.js` on 1.19.5, 1.19.6, 2.3.0, 2.3.2 and 2.4.3;
-`probe-revert-btw.js` on 2.3.0 and 2.4.3),
+OpenCode version (`probes.yml`: 1.19.0, 1.19.5, 1.19.6, 2.0.29, 2.2.5, 2.2.7, 2.3.0, 2.3.2, 2.4.3 and 2.5.1 must pass, the latest 2.x may fail;
+one job per 2.x for `probe-data-folder.js`; `probe-mcp.js` on 1.19.5, 1.19.6, 2.3.0, 2.3.2, 2.4.3 and 2.5.1;
+`probe-revert-btw.js` on 2.3.0, 2.4.3 and 2.5.1),
 and the chat participant API (`api-watch.yml`: `scripts/check-vscode-api.js` on
 `vscode.d.ts`'s main branch, and a typecheck against the newest `@types/vscode`).
 
@@ -474,13 +475,13 @@ history belongs in `CHANGELOG.md`, not in the source.
   never sends it. A `/dev` session's reads of OpenCode's own scratch folder (`…/opencode`,
   named by `/api/info`; a long tool output is kept there) are a rule on that session
   instead (`scratchRules`, `serverTmpDir`), which a read-only turn's PATCH replaces (`PE`).
-- **OpenCode 2's staged revert (`/undo`, `/redo`; 2.3.0 and 2.4.3):** a stage at a user
+- **OpenCode 2's staged revert (`/undo`, `/redo`; 2.3.0, 2.4.3 and 2.5.1):** a stage at a user
   message takes it and every later one out, files included, and lists the files; the
   messages stay listed (newest first), and the session's `revert` names the start. A stage
   at an older message moves the boundary back, at a newer one forward; `DELETE` puts all
   back; the next prompt commits it before its run starts. A running session answers 409
   `SessionBusyError`, and so does one for ~100 ms after its run's last event (`UR`).
-- **`…/generate` is `/btw`** (2.3.0, 2.4.3): text from the session's context, history
+- **`…/generate` is `/btw`** (2.3.0, 2.4.3, 2.5.1): text from the session's context, history
   untouched, no tools (a write it was asked for stayed absent), answered while the session
   runs; its cost counts in OpenCode's session totals, not in the bridge's turn books (`BW`).
 - **A rate limit with another model in the chain hands off at its second retry**

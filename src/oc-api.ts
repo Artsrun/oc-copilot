@@ -374,7 +374,7 @@ const v2 = (base: string): ServerApi => {
             let failed = false;
             let inbox: string | undefined;
             let model: { providerID?: unknown; modelID?: unknown } = {};
-            let tokens: Record<string, unknown> | undefined;
+            const stepTokens = new Map<string, { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } }>();
             const costs = new Map<string, number>();
             const texts = new Map<string, string>();
             const w = watch(base, id, timeoutMs, token, (ev) => {
@@ -385,7 +385,9 @@ const v2 = (base: string): ServerApi => {
                     delivered.add(p.inboxID);
                 } else if (ev.type === "message.updated" && info.sessionID === id) {
                     model = info.providerID ? info : model;
-                    tokens = (info.tokens as Record<string, unknown> | undefined) ?? tokens;
+                    if (typeof info.id === "string" && info.tokens && typeof info.tokens === "object") {
+                        stepTokens.set(info.id, info.tokens as { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } });
+                    }
                     if (typeof info.id === "string" && typeof info.cost === "number") {
                         costs.set(info.id, info.cost);
                     }
@@ -394,13 +396,23 @@ const v2 = (base: string): ServerApi => {
                 } else if (ev.type === "session.error" && p.sessionID === id) {
                     failed = true;
                 } else if (ev.type === "session.idle" && p.sessionID === id && inbox && (delivered.has(inbox) || failed)) {
-                    const t = tokens as { input?: number; output?: number; reasoning?: number } | undefined;
+                    const t = stepTokens.size
+                        ? [...stepTokens.values()].reduce<{ input: number; output: number; reasoning: number; cache: { read: number; write: number } }>(
+                            (acc, s) => ({
+                                input: acc.input + (s.input ?? 0),
+                                output: acc.output + (s.output ?? 0),
+                                reasoning: acc.reasoning + (s.reasoning ?? 0),
+                                cache: { read: acc.cache.read + (s.cache?.read ?? 0), write: acc.cache.write + (s.cache?.write ?? 0) }
+                            }),
+                            { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
+                        )
+                        : undefined;
                     return {
                         info: {
                             sessionID: id,
                             providerID: model.providerID,
                             modelID: model.modelID,
-                            ...(t ? { tokens: { ...t, total: (t.input ?? 0) + (t.output ?? 0) + (t.reasoning ?? 0) } } : {}),
+                            ...(t ? { tokens: { ...t, total: t.input + t.output + t.reasoning } } : {}),
                             cost: [...costs.values()].reduce((n, c) => n + c, 0)
                         },
                         parts: [...texts].map(([pid, text]) => ({ id: pid, type: "text", text }))

@@ -281,7 +281,9 @@ async function runServer(options: RunOptions, run: RunTrace): Promise<RunMetrics
         }
         const tk = resp.info?.tokens;
         if (tk) {
-            metrics.context = contextOf(tk) || metrics.context;
+            // The last step-finish part set metrics.context; resp.info.tokens is the
+            // fallback when a server omits step-finish tokens.
+            metrics.context = metrics.context || contextOf(tk);
             metrics.tokens.input += tk.input ?? 0;
             metrics.tokens.output += tk.output ?? 0;
             metrics.tokens.reasoning += tk.reasoning ?? 0;

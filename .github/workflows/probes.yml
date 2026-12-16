@@ -97,6 +97,23 @@ jobs:
             package: "@opencode/cli@2.3.0"
             probe: scripts/probe-revert-btw.js
             optional: false
+          # 2.5.1 (2026-12-16): every probe as on 2.4.3 (REFS, OpenCode 2.5.1).
+          - cell: opencode 2.5.1 (pinned)
+            package: "@opencode/cli@2.5.1"
+            probe: scripts/probe-opencode2.js
+            optional: false
+          - cell: opencode 2.5.1 (pinned) · read-only over ACP
+            package: "@opencode/cli@2.5.1"
+            probe: scripts/probe-readonly.js
+            optional: false
+          - cell: opencode 2.5.1 (pinned) · MCP tools
+            package: "@opencode/cli@2.5.1"
+            probe: scripts/probe-mcp.js
+            optional: false
+          - cell: opencode 2.5.1 (pinned) · revert and btw routes
+            package: "@opencode/cli@2.5.1"
+            probe: scripts/probe-revert-btw.js
+            optional: false
           - cell: opencode 2 latest
             package: "@opencode/cli@latest"
             probe: scripts/probe-opencode2.js
@@ -123,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        two: ["2.0.29", "2.2.5", "2.3.0", "2.3.2", "2.4.3"]
+        two: ["2.0.29", "2.2.5", "2.3.0", "2.3.2", "2.4.3", "2.5.1"]
     name: data folder · 1.19.5 then ${{ matrix.two }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

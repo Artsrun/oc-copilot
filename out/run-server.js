@@ -209,7 +209,7 @@ async function runServer(options, run) {
         }
         const tk = resp.info?.tokens;
         if (tk) {
-            metrics.context = (0, metrics_1.contextOf)(tk) || metrics.context;
+            metrics.context = metrics.context || (0, metrics_1.contextOf)(tk);
             metrics.tokens.input += tk.input ?? 0;
             metrics.tokens.output += tk.output ?? 0;
             metrics.tokens.reasoning += tk.reasoning ?? 0;

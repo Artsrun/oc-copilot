@@ -897,10 +897,13 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     const oc2Prompts = () => oc2Reqs().filter((r) => r.method === "POST" && /^\/api\/session\/[^/]+\/prompt$/.test(r.path ?? "")).map((r) => ({ session: r.path.split("/")[3], text: String(r.body?.text ?? "") }));
     const oc2Created = () => oc2Reqs().filter((r) => r.method === "POST" && r.path === "/api/session").length;
     const oc2Script = (name, spec) => fs.writeFileSync(path.join(oc2Scripts, `${name}.json`), JSON.stringify(spec));
-    const oc2Use = async (block) => {
+    const oc2Use = async (block, defaultScript) => {
         const saved = { executable: settings.executable, serverPort: settings.serverPort, transport: settings.transport, serverStartupPollMs: settings.serverStartupPollMs, opencode2: settings.opencode2 };
         const savedRecord = process.env.FAKE_OC2_RECORD;
+        const savedScript = process.env.FAKE_OC2_SCRIPT;
         process.env.FAKE_OC2_RECORD = oc2Record;
+        if (defaultScript) process.env.FAKE_OC2_SCRIPT = defaultScript;
+        else delete process.env.FAKE_OC2_SCRIPT;
         fs.rmSync(oc2Record, { force: true });
         Object.assign(settings, { executable: oc2Fake, serverPort: 0, transport: "server", serverStartupPollMs: 50, opencode2: true });
         try {
@@ -910,6 +913,8 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
             Object.assign(settings, saved);
             if (savedRecord === undefined) delete process.env.FAKE_OC2_RECORD;
             else process.env.FAKE_OC2_RECORD = savedRecord;
+            if (savedScript === undefined) delete process.env.FAKE_OC2_SCRIPT;
+            else process.env.FAKE_OC2_SCRIPT = savedScript;
         }
     };
 
@@ -1491,16 +1496,26 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     settings.executable = happy;
 
     // U: chat is answer-only — the density branches and their setting are gone.
-    memento.clear();
+    // On OpenCode 2 (0.0.252): a turn with reasoning and a tool call still renders only the answer.
+    oc2Script("u-turn", {
+        events: [
+            { reasoning: "Checking auth flow" },
+            { tool: "read", input: { filePath: "src/login.ts" }, output: "ok" },
+            { text: "The redirect loop is caused by a stale cookie." }
+        ]
+    });
     const u1 = stream();
-    await global.__handler({ prompt: "Why does login redirect loop?" }, {}, u1.response, u1.token);
-    const chatU = u1.chatMarkdown.join("");
-    add("U compact drops the numbered Working list", !chatU.includes("**Working**"));
-    add("U compact keeps the answer", chatU.includes("stale cookie"));
-
-    memento.clear();
     const u2 = stream();
-    await global.__handler({ prompt: "Why does login redirect loop?" }, {}, u2.response, u2.token);
+    const uSent = await oc2Use(async () => {
+        memento.clear();
+        await global.__handler({ prompt: "Why does login redirect loop?" }, {}, u1.response, u1.token);
+        memento.clear();
+        await global.__handler({ prompt: "Why does login redirect loop?" }, {}, u2.response, u2.token);
+        return oc2Prompts();
+    }, "u-turn");
+    const chatU = u1.chatMarkdown.join("");
+    add(`U compact drops the numbered Working list (${uSent.length} prompts)`, uSent.length === 2 && !chatU.includes("**Working**"));
+    add("U compact keeps the answer", chatU.includes("stale cookie"));
     const chatU2 = u2.chatMarkdown.join("");
     add("U minimal prints answer only", chatU2.includes("stale cookie") && !chatU2.includes("**Working**") && !/🤓/.test(chatU2));
 
@@ -1510,46 +1525,49 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     add("W no session directory is created at all", !fs.existsSync(path.join(work, "sessions")));
     add("W root .gitignore is never touched", !fs.existsSync(path.join(work, ".gitignore")));
 
-    // X: parallel lanes.
+    // X: parallel lanes. On OpenCode 2 (0.0.252): each lane runs in its own 2.x session.
     add("X lanes split on the pipe", ext.__test.splitLanes("a | b | c").length === 3);
     add("X a single lane is rejected upstream", ext.__test.splitLanes("just one").length === 1);
-    settings.executable = happy;
-    memento.clear();
+    oc2Script("x-err", { events: [], fail: { type: "provider", message: "gateway refused connection" } });
     const x1 = stream();
-    await global.__handler({ prompt: "", command: "parallel" }, {}, x1.response, x1.token);
-    // v190: a bare /parallel opens the composer; dismissed, it says how to type lanes.
-    add("X /parallel with no lanes opens the composer; dismissed, it explains itself", quickPicksShown.length === 1 && /No lanes composed/.test(x1.chatMarkdown.join("")) && /`\|`, `;;` or a `---` line/.test(x1.chatMarkdown.join("")));
     const x1b = stream();
-    const x1bResult = await global.__handler({ prompt: "just one lane", command: "parallel" }, {}, x1b.response, x1b.token);
-    const x1bChips = global.__participant.followupProvider.provideFollowups(x1bResult, {}, stream().token);
-    add("X one lane explains itself and offers the composer as a chip", /at least two lanes/.test(x1b.chatMarkdown.join("")) && x1b.buttons.length === 0 && x1bChips.some((c) => c.command === "parallel" && c.prompt === ""));
-
-    memento.clear();
     const x2 = stream();
-    await global.__handler({ prompt: "audit errors | list dead deps", command: "parallel" }, {}, x2.response, x2.token);
+    const x3 = stream();
+    const x4 = stream();
+    const xRuns = await oc2Use(async () => {
+        const run = async (req, st) => {
+            memento.clear();
+            const from = oc2Reqs().length;
+            const pFrom = oc2Prompts().length;
+            const result = await global.__handler({ command: "parallel", ...req }, {}, st.response, st.token);
+            return { result, reqs: oc2Reqs().slice(from), prompts: oc2Prompts().slice(pFrom) };
+        };
+        const r1 = await run({ prompt: "" }, x1);
+        const r1b = await run({ prompt: "just one lane" }, x1b);
+        const r2 = await run({ prompt: "audit errors | list dead deps" }, x2);
+        const r3 = await run({ prompt: "a | b | c | d | e | f | g" }, x3);
+        const r4 = await run({ prompt: "boom [[script:x-err]] | also boom [[script:x-err]]" }, x4);
+        return { r1, r1b, r2, r3, r4 };
+    });
+    // v190: a bare /parallel opens the composer; dismissed, it says how to type lanes.
+    add("X /parallel with no lanes opens the composer; dismissed, it explains itself", quickPicksShown.length === 1 && xRuns.r1.prompts.length === 0 && /No lanes composed/.test(x1.chatMarkdown.join("")) && /`\|`, `;;` or a `---` line/.test(x1.chatMarkdown.join("")));
+    const x1bChips = global.__participant.followupProvider.provideFollowups(xRuns.r1b.result, {}, stream().token);
+    add("X one lane explains itself and offers the composer as a chip", xRuns.r1b.prompts.length === 0 && /at least two lanes/.test(x1b.chatMarkdown.join("")) && x1b.buttons.length === 0 && x1bChips.some((c) => c.command === "parallel" && c.prompt === ""));
+
     const chatX = x2.chatMarkdown.join("");
-    add("X two lanes both report", /### 1\. audit errors/.test(chatX) && /### 2\. list dead deps/.test(chatX));
+    add(`X two lanes both report (${xRuns.r2.prompts.length} sessions)`, xRuns.r2.prompts.length === 2 && new Set(xRuns.r2.prompts.map((p) => p.session)).size === 2 && /### 1\. audit errors/.test(chatX) && /### 2\. list dead deps/.test(chatX));
     add("X parallel announces the lane count", /Running \*\*2 lanes\*\*/.test(chatX));
     add("X parallel compares wall clock to sequential", /vs .* sequential/.test(chatX));
     add("X parallel defaults to the read-only plan agent", /read-only plan agent/.test(chatX));
 
     // v187: no lane cap (parallelMaxLanes removed) — every lane written runs.
-    memento.clear();
-    const x3 = stream();
-    await global.__handler({ prompt: "a | b | c | d | e | f | g", command: "parallel" }, {}, x3.response, x3.token);
     const x3Chat = x3.chatMarkdown.join("");
-    add("X no lane cap: seven lanes, seven reports, nothing dropped", /Running \*\*7 lanes\*\*/.test(x3Chat) && /### 7\. g/.test(x3Chat) && !/cap were dropped/.test(x3Chat));
+    add(`X no lane cap: seven lanes, seven reports, nothing dropped (${xRuns.r3.prompts.length} prompts)`, xRuns.r3.prompts.length === 7 && /Running \*\*7 lanes\*\*/.test(x3Chat) && /### 7\. g/.test(x3Chat) && !/cap were dropped/.test(x3Chat));
 
     // A lane that carries an error event must render that error in the lane and
     // NOT be tagged as the timeout/partial case (the two are different causes).
-    settings.executable = writeFake("fake-laneerr.js", [
-        { type: "error", sessionID: "ses_le", part: { message: "gateway refused connection" } }
-    ]);
-    memento.clear();
-    const x4 = stream();
-    await global.__handler({ prompt: "boom | also boom", command: "parallel" }, {}, x4.response, x4.token);
     const chatX4 = x4.chatMarkdown.join("");
-    add("X an errored lane surfaces its error message", /gateway refused connection/.test(chatX4));
+    add("X an errored lane surfaces its error message", xRuns.r4.prompts.length === 2 && /gateway refused connection/.test(chatX4));
     add("X an errored lane is not tagged as a timeout", !chatX4.includes(`${M.quiet} partial`));
     settings.executable = happy;
 
@@ -2566,9 +2584,12 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     // (LANE_COUNT_CAP); 0.0.211 said nothing about the rest.
     memento.clear();
     const ln = stream();
-    await global.__handler({ prompt: Array.from({ length: 9 }, (_, i) => `lane ${i + 1} of nine`).join(" | "), command: "parallel" }, {}, ln.response, ln.token);
+    const lnSent = await oc2Use(async () => {
+        await global.__handler({ prompt: Array.from({ length: 9 }, (_, i) => `lane ${i + 1} of nine`).join(" | "), command: "parallel" }, {}, ln.response, ln.token);
+        return oc2Prompts();
+    });
     const lnChat = plain(ln.chatMarkdown.join(""));
-    add("LN nine lanes run, and the merge line says it keeps the first 8", /\*\*9\/9 lanes returned\.\*\*/.test(lnChat) && /first 8 lanes/.test(lnChat));
+    add(`LN nine lanes run, and the merge line says it keeps the first 8 (${lnSent.length} prompts)`, lnSent.length === 9 && new Set(lnSent.map((p) => p.session)).size === 9 && /\*\*9\/9 lanes returned\.\*\*/.test(lnChat) && /first 8 lanes/.test(lnChat));
 
     // CE: /ping never calls a model.
     memento.clear();
@@ -7603,52 +7624,62 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
 
         // CX: context size. OpenCode sizes a session by the LAST step's tokens
         // (session/overflow.ts); summing input over steps counted the context
-        // once per step and left out cache reads.
-        const cxFake = writeFake("fake-cx.js", [
-            { type: "text", sessionID: "ses_cx", part: { text: "cx answer" } },
-            { type: "step_finish", sessionID: "ses_cx", part: { reason: "tool-calls", cost: 0, tokens: { input: 25000, output: 100, reasoning: 0, total: 0, cache: { read: 0, write: 0 } } } },
-            { type: "step_finish", sessionID: "ses_cx", part: { reason: "tool-calls", cost: 0, tokens: { input: 300, output: 100, reasoning: 0, total: 0, cache: { read: 25000, write: 0 } } } },
-            { type: "step_finish", sessionID: "ses_cx", part: { reason: "stop", cost: 0, tokens: { input: 400, output: 200, reasoning: 0, total: 0, cache: { read: 25400, write: 0 } } } }
-        ]);
-        Object.assign(settings, { executable: cxFake, model: "acme/tundra" });
+        // once per step and left out cache reads. On OpenCode 2 (0.0.252):
+        // step-finish sets the last step's context while stepTokens sums spend.
+        oc2Script("cx-steps", {
+            events: [
+                { text: "cx answer" },
+                { step: { finish: "tool-calls", tokens: { input: 25000, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } } },
+                { step: { finish: "tool-calls", tokens: { input: 300, output: 100, reasoning: 0, cache: { read: 25000, write: 0 } } } },
+                { step: { finish: "stop", tokens: { input: 400, output: 200, reasoning: 0, cache: { read: 25400, write: 0 } } } }
+            ]
+        });
         logLines.length = 0;
         const cxSt = stream();
-        const cx = await global.__handler({ prompt: "explain the cx cart flow" }, { history: [] }, cxSt.response, cxSt.token);
-        add("CX the turn's context is its last step (input + output + cache), not the sum", cx?.metadata?.context === 26000);
-        add("CX spend still sums every step", cx?.metadata?.tokensIn === 25700);
-        add("CX the metrics log line names the context", logLines.some((l) => /context: 26000/.test(l)));
-        const cxHist = [{ participant: "opencodeCopilotBridge.chat", prompt: "cx", result: cx }];
-        add("CX a reopened chat recovers the context size", ext.__test.threadSession(cxHist, work)?.context === 26000);
         const cxS = stream();
-        await global.__handler({ prompt: "", command: "session" }, { history: cxHist }, cxS.response, cxS.token);
+        const { cx, cxHist, cxSent } = await oc2Use(async () => {
+            settings.model = "acme/tundra";
+            const r = await global.__handler({ prompt: "explain the cx cart flow [[script:cx-steps]]" }, { history: [] }, cxSt.response, cxSt.token);
+            const hist = [{ participant: "opencodeCopilotBridge.chat", prompt: "cx", result: r }];
+            await global.__handler({ prompt: "", command: "session" }, { history: hist }, cxS.response, cxS.token);
+            return { cx: r, cxHist: hist, cxSent: oc2Prompts() };
+        });
+        add(`CX the turn's context is its last step (input + output + cache), not the sum (${cx?.metadata?.context}, ${cxSent.length} prompt)`, cxSent.length === 1 && cx?.metadata?.context === 26000);
+        add(`CX spend still sums every step (${cx?.metadata?.tokensIn})`, cx?.metadata?.tokensIn === 25700);
+        add("CX the metrics log line names the context", logLines.some((l) => /context: 26000/.test(l)));
+        add("CX a reopened chat recovers the context size", ext.__test.threadSession(cxHist, work)?.context === 26000);
         add("CX /session shows the context against the model's window", plain(cxS.chatMarkdown.join("")).includes("context 26k of 200k (13%)"));
         add("CX without a known window it shows the size alone", ext.__test.contextNote?.(26000, "acme/unknown") === "context 26k" && ext.__test.contextNote?.(0, "acme/tundra") === "");
 
         // AP: autoParallel. `auto` runs a message that is itself a list of 2-5
         // read-only steps with concrete targets as lanes; anything typed keeps one turn.
+        // On OpenCode 2 (0.0.252): each lane is a posted prompt in its own 2.x session.
         const apList = "1. review src/cart.ts for rounding\n2. trace `subtotal()` callers in src/checkout.ts\n3. check src/tax.ts against the spec";
-        Object.assign(settings, { executable: efFake, model: "", autoParallel: "auto" });
-        const apTurn = async (prompt, extra = {}) => {
-            fs.rmSync(efLog, { force: true });
-            memento.clear();
-            const st = stream();
-            const result = await global.__handler({ prompt, ...extra }, { history: [] }, st.response, st.token);
-            return { md: plain(st.chatMarkdown.join("")), result, runs: efRuns() };
-        };
-        const ap1 = await apTurn(apList);
-        add("AP auto: a listed message runs as one lane per step", ap1.runs.length === 3 && ap1.result?.metadata?.kind === "parallel" && ap1.result?.metadata?.autoLanes === true);
-        add("AP auto: each lane gets its own step, and the turn says why", ap1.runs.some((a) => a[a.length - 1] === "trace subtotal() callers in src/checkout.ts") && /`autoParallel`: your 3 listed steps run as 3 lanes/.test(ap1.md));
-        const ap2 = await apTurn(`plan: ${apList}`);
-        add("AP auto: a plan: prefix keeps one turn", ap2.runs.length === 1 && ap2.result?.metadata?.kind === "plan");
-        const ap3 = await apTurn(apList, { command: "plan" });
-        add("AP auto: /plan keeps one turn", ap3.runs.length === 1);
-        const ap4 = await apTurn("1. fix src/cart.ts rounding\n2. review src/tax.ts");
-        add("AP auto: a list with an edit step is one turn", ap4.runs.length === 1);
-        const ap5 = await apTurn("1. review it\n2. check them");
-        add("AP auto: steps without a concrete target are one turn", ap5.runs.length === 1);
-        settings.autoParallel = "offer";
-        const ap6 = await apTurn(apList);
-        add("AP offer (the default): a listed message is one turn", ap6.runs.length === 1 && ap6.result?.metadata?.kind === "plan");
+        const { ap1, ap2, ap3, ap4, ap5, ap6 } = await oc2Use(async () => {
+            Object.assign(settings, { model: "", autoParallel: "auto" });
+            const apTurn = async (prompt, extra = {}) => {
+                memento.clear();
+                const st = stream();
+                const from = oc2Prompts().length;
+                const result = await global.__handler({ prompt, ...extra }, { history: [] }, st.response, st.token);
+                return { md: plain(st.chatMarkdown.join("")), result, prompts: oc2Prompts().slice(from) };
+            };
+            const r1 = await apTurn(apList);
+            const r2 = await apTurn(`plan: ${apList}`);
+            const r3 = await apTurn(apList, { command: "plan" });
+            const r4 = await apTurn("1. fix src/cart.ts rounding\n2. review src/tax.ts");
+            const r5 = await apTurn("1. review it\n2. check them");
+            settings.autoParallel = "offer";
+            const r6 = await apTurn(apList);
+            return { ap1: r1, ap2: r2, ap3: r3, ap4: r4, ap5: r5, ap6: r6 };
+        });
+        add("AP auto: a listed message runs as one lane per step", ap1.prompts.length === 3 && new Set(ap1.prompts.map((p) => p.session)).size === 3 && ap1.result?.metadata?.kind === "parallel" && ap1.result?.metadata?.autoLanes === true);
+        add("AP auto: each lane gets its own step, and the turn says why", ap1.prompts.some((p) => p.text.startsWith("trace subtotal() callers in src/checkout.ts")) && /`autoParallel`: your 3 listed steps run as 3 lanes/.test(ap1.md));
+        add("AP auto: a plan: prefix keeps one turn", ap2.prompts.length === 1 && ap2.result?.metadata?.kind === "plan");
+        add("AP auto: /plan keeps one turn", ap3.prompts.length === 1);
+        add("AP auto: a list with an edit step is one turn", ap4.prompts.length === 1);
+        add("AP auto: steps without a concrete target are one turn", ap5.prompts.length === 1);
+        add("AP offer (the default): a listed message is one turn", ap6.prompts.length === 1 && ap6.result?.metadata?.kind === "plan");
         const apAnswer = `Plan:\n\n${apList}`;
         const apChip = (chips) => chips.some((c) => c.command === "parallel");
         add("AP offer: a lanes-shaped plan answer still gets the lanes chip", apChip(ext.__test.suggestFollowups({ agent: "plan", answer: apAnswer, steps: [] })));
@@ -7657,19 +7688,22 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         add("AP the prompt rule is the chip's rule", JSON.stringify(ext.__test.laneItems?.(apList, ext.__test.splitLanes)) === JSON.stringify(["review src/cart.ts for rounding", "trace subtotal() callers in src/checkout.ts", "check src/tax.ts against the spec"]));
         settings.autoParallel = "offer";
 
-        // SG: a subagent call (the `task` tool) is labelled by who does it.
+        // SG: a subagent call (the `task` tool; `subagent` on OpenCode 2) is labelled by who does it.
         const D = (...a) => ext.__test.stepDetail?.(...a);
         add("SG a task call reads 'agent: description'", D({ subagent_type: "explore", description: "find auth handlers", prompt: "long prompt" }) === "explore: find auth handlers");
         add("SG other tools keep their precedence", D({ command: "npm test", description: "run tests" }) === "npm test" && D({ filePath: "a.ts" }) === "a.ts" && D({}) === "" && D(undefined, "") === "");
-        const sgFake = writeFake("fake-sg.js", [
-            { type: "tool_use", sessionID: "ses_sg", part: { tool: "task", state: { input: { description: "find auth handlers", prompt: "Search the repo", subagent_type: "explore" }, output: "found 3", time: { start: 0, end: 50 } } } },
-            { type: "text", sessionID: "ses_sg", part: { text: "sg answer" } },
-            { type: "step_finish", sessionID: "ses_sg", part: { reason: "stop", cost: 0, tokens: { input: 1, output: 1, reasoning: 0, total: 2, cache: { read: 0, write: 0 } } } }
-        ]);
-        settings.executable = sgFake;
+        oc2Script("sg-task", {
+            events: [
+                { tool: "subagent", input: { description: "find auth handlers", prompt: "Search the repo", agent: "explore" }, output: "found 3" },
+                { text: "sg answer" }
+            ]
+        });
         const sgSt = stream();
-        await global.__handler({ prompt: "where are the auth handlers in sg" }, { history: [] }, sgSt.response, sgSt.token);
-        add("SG the chat row names the subagent", sgSt.progress.concat(sgSt.chatMarkdown).some((l) => /explore: find auth handlers/.test(plain(l))));
+        const sgSent = await oc2Use(async () => {
+            await global.__handler({ prompt: "where are the auth handlers in sg [[script:sg-task]]" }, { history: [] }, sgSt.response, sgSt.token);
+            return oc2Prompts();
+        });
+        add(`SG the chat row names the subagent (${sgSent.length} prompt)`, sgSent.length === 1 && sgSt.progress.concat(sgSt.chatMarkdown).some((l) => /explore: find auth handlers/.test(plain(l))));
 
         // RT over the CLI transport: the same failed-task mark, cleared by a later completed call.
         const rtcInput = { subagent_type: "explore", description: "find auth handlers", prompt: "Search the repo" };
@@ -7731,16 +7765,17 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
     // BK: chip backoff per kind, driven through real turns in one thread. A cue
     // chip passed over three times running is held for 2 messages, then 4; a
     // chip taken clears its kind; a control command between turns is neither;
-    // the agent's own offer is never held.
+    // the agent's own offer is never held. On OpenCode 2 (0.0.252): all 8 dev
+    // turns continue the one 2.x session.
     {
         globalMemento.clear();
         ext.__test.resetChipBackoff();
-        const bkSaved = settings.executable;
-        settings.executable = writeFake("fake-bk.js", [
-            { type: "tool_use", sessionID: "ses_bk", part: { id: "prt_bk", tool: "edit", state: { status: "completed", input: { filePath: "src/cart.ts" }, output: "ok", time: { start: 0, end: 5 } } } },
-            { type: "text", sessionID: "ses_bk", part: { text: "Updated the rounding in cart.ts. Want me to add a regression test for the rounding?" } },
-            { type: "step_finish", sessionID: "ses_bk", part: { reason: "stop", cost: 0, tokens: { input: 1, output: 1, reasoning: 0, total: 2, cache: { read: 0, write: 0 } } } }
-        ]);
+        oc2Script("bk-edit", {
+            events: [
+                { tool: "edit", input: { filePath: "src/cart.ts" }, output: "ok" },
+                { text: "Updated the rounding in cart.ts. Want me to add a regression test for the rounding?" }
+            ]
+        });
         const bkHistory = [];
         const bkTurn = async (request) => {
             const st = stream();
@@ -7753,41 +7788,43 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
         const review = (b) => b.chips.some((c) => /Review cart\.ts/.test(c.label));
         const tests = (b) => b.chips.some((c) => /Test it/.test(c.label));
         const labels = (b) => b.chips.map((c) => c.label).join(" | ");
-        const bk1 = await typed(1);
+        const { bk1, bk3, bk4, bk5, bk6, bk7, bk8, bkSent } = await oc2Use(async () => {
+            const r1 = await typed(1);
+            await typed(2);
+            const r3 = await typed(3);
+            // A /help, then Test it from the turn before it: the click still counts
+            // as taken. Counted as a pass, /help would hold both kinds right here.
+            const bkHelpSt = stream();
+            const bkHelp = await global.__handler({ command: "help", prompt: "" }, { history: [...bkHistory] }, bkHelpSt.response, bkHelpSt.token);
+            bkHistory.push(turnOf(bkHelp.metadata));
+            const bkTest = r3.chips.find((c) => /Test it/.test(c.label));
+            const r4 = await bkTurn({ command: bkTest?.command, prompt: bkTest?.prompt ?? "" });
+            const r5 = await typed(5);
+            const r6 = await typed(6);
+            const r7 = await typed(7);
+            const r8 = await typed(8);
+            return { bk1: r1, bk3: r3, bk4: r4, bk5: r5, bk6: r6, bk7: r7, bk8: r8, bkSent: oc2Prompts() };
+        }, "bk-edit");
         add(
-            `BK a dev turn that edited offers the agent's offer, Review and Test it (${labels(bk1)})`,
-            bk1.result?.metadata?.sessionId === "ses_bk" && offer(bk1) && review(bk1) && tests(bk1)
+            `BK a dev turn that edited offers the agent's offer, Review and Test it (${labels(bk1)}, ${bkSent.length} prompts)`,
+            /^ses_fakeTwo/.test(bk1.result?.metadata?.sessionId ?? "") && bkSent.length === 8 && new Set(bkSent.map((p) => p.session)).size === 1 && offer(bk1) && review(bk1) && tests(bk1)
         );
         add("BK a chip reaches the host without its kind", bk1.chips.every((c) => !("kind" in c)));
         add("BK a finished turn logs the kinds of the chips it offered", logLines.some((l) => /chips offered: offer, review1, tests/.test(l)));
-        await typed(2);
-        const bk3 = await typed(3);
         add("BK passed over twice: nothing held yet", review(bk3) && tests(bk3));
-        // A /help, then Test it from the turn before it: the click still counts
-        // as taken. Counted as a pass, /help would hold both kinds right here.
-        const bkHelpSt = stream();
-        const bkHelp = await global.__handler({ command: "help", prompt: "" }, { history: [...bkHistory] }, bkHelpSt.response, bkHelpSt.token);
-        bkHistory.push(turnOf(bkHelp.metadata));
-        const bkTest = bk3.chips.find((c) => /Test it/.test(c.label));
-        const bk4 = await bkTurn({ command: bkTest?.command, prompt: bkTest?.prompt ?? "" });
         add(`BK a chip taken after a control command counts as taken, and holds nothing (${labels(bk4)})`, review(bk4) && tests(bk4));
         add("BK a taken chip is logged by its kind", logLines.some((l) => /chip taken: tests\b/.test(l)));
-        const bk5 = await typed(5);
         add(
             `BK Review passed over three times running is held back; Test it, taken since, and the agent's offer are not (${labels(bk5)})`,
             !review(bk5) && tests(bk5) && offer(bk5)
         );
-        const bk6 = await typed(6);
         add("BK …still held on the next message", !review(bk6) && tests(bk6));
-        const bk7 = await typed(7);
         add(`BK …back after two messages, while Test it reaches its own third pass (${labels(bk7)})`, review(bk7) && !tests(bk7) && offer(bk7));
-        const bk8 = await typed(8);
         const bkState = globalMemento.get("opencodeCopilotBridge.chipBackoff");
         add(
             `BK a kind passed over again after its hold is held twice as long (${JSON.stringify(bkState)})`,
             !review(bk8) && !tests(bk8) && offer(bk8) && bkState?.kinds?.review1?.passed === 4 && bkState.kinds.review1.until - bkState.message === 4
         );
-        settings.executable = bkSaved;
         globalMemento.clear();
         ext.__test.resetChipBackoff();
     }
@@ -8180,101 +8217,99 @@ add("NF a bare Apply offer still suppresses the duplicate Fix all chip", nfFixAl
                 ext.__test.splitModelsFanout("model:tundra x") === undefined
         );
 
-        // Each lane's argv, logged by a fake that appends instead of overwriting.
-        const plLog = path.join(work, "pl-argv.jsonl");
-        const plFake = writeFake(
-            "fake-pl.js",
-            [
-                { type: "text", sessionID: "ses_pl", part: { text: "lane answer" } },
-                { type: "step_finish", sessionID: "ses_pl", part: { reason: "stop", cost: 0.0031, tokens: { input: 10, output: 5, reasoning: 0, total: 15, cache: { read: 0, write: 0 } } } }
-            ],
-            `fs.appendFileSync(${JSON.stringify(plLog)}, JSON.stringify(process.argv) + "\\n");\n`
-        );
-        const plAll = () =>
-            fs.existsSync(plLog) ? fs.readFileSync(plLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
-        const plIsCatalog = (a) => a[a.length - 1] === "models" || a.slice(-2).join(" ") === "models --verbose";
-        const plRuns = () => plAll().filter((a) => !plIsCatalog(a));
-        const plModels = () => plRuns().map((a) => (a.includes("--model") ? a[a.indexOf("--model") + 1] : "")).sort();
-        // Its own catalog: PL and CL once read SN's, left by a 1.x refetch that failed.
-        globalMemento.set("opencode.models.v2", {
+        // On OpenCode 2 (0.0.252): each lane is a 2.x session whose model is set by
+        // `POST …/model` before `POST …/prompt`, and an unknown lane model refetches
+        // `GET /api/model` once per turn.
+        oc2Script("pl-lane", {
+            events: [
+                { text: "lane answer" },
+                { step: { finish: "stop", cost: 0.0031, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } } } }
+            ]
+        });
+        const plCat = {
             models: ["acme-gateway/Tundra", "acme-gateway/Oasis", "openai/gpt-5-flash", "google/gemini-flash", "google/gemini-pro"],
             info: {
                 "acme-gateway/Tundra": { name: "Tundra (Model-1, Code generation & refactors)" },
                 "acme-gateway/Oasis": { name: "Oasis (Model-2, Investigation & log analysis)" }
-            },
-            fetchedAt: Date.now()
-        });
-        settings.executable = plFake;
-        const plTurn = async (prompt) => {
-            fs.rmSync(plLog, { force: true });
-            memento.clear();
-            const st = stream();
-            await global.__handler({ prompt, command: "parallel" }, {}, st.response, st.token);
-            return plain(st.chatMarkdown.join(""));
+            }
         };
-        const pl1 = await plTurn("m:tundra review auth | m:oasis read the logs | list deps");
-        add("PL each lane runs on its own model; a lane without one uses the default", plModels().join() === ",acme-gateway/Oasis,acme-gateway/Tundra");
-        add("PL a lane header names its model", pl1.includes("### 1. review auth · Tundra (Model-1, Code generation & refactors)") && pl1.includes("### 3. list deps\n"));
-        add("PL each lane shows its own cost", (pl1.match(/ · \$0\.0031/g) || []).length === 3);
-        const pl2 = await plTurn("models:tundra,oasis review the auth flow");
+        const plPrompts = (reqs) => reqs.filter((r) => r.method === "POST" && /^\/api\/session\/[^/]+\/prompt$/.test(r.path ?? ""));
+        const plModels = (reqs) => {
+            const bySession = new Map(
+                reqs.filter((r) => r.method === "POST" && /^\/api\/session\/[^/]+\/model$/.test(r.path ?? ""))
+                    .map((r) => [r.path.split("/")[3], `${r.body?.model?.providerID}/${r.body?.model?.id}`])
+            );
+            return plPrompts(reqs).map((r) => bySession.get(r.path.split("/")[3]) ?? "").sort();
+        };
+        const plFetches = (reqs) => reqs.filter((r) => r.method === "GET" && r.path === "/api/model").length;
+        const { pl1, pl2, pl3, pl4, pl5, plCrlf, pl5b, pl6, cl1, cl2, clSame, cl3, cl4 } = await oc2Use(async () => {
+            const turn = async (prompt, command = "parallel") => {
+                globalMemento.set("opencode.models.v2", { ...plCat, fetchedAt: Date.now() });
+                memento.clear();
+                const st = stream();
+                const from = oc2Reqs().length;
+                const result = await global.__handler({ prompt, command }, {}, st.response, st.token);
+                const chips = global.__participant.followupProvider.provideFollowups(result, {}, st.token) || [];
+                return { md: plain(st.chatMarkdown.join("")), result, chips, reqs: oc2Reqs().slice(from) };
+            };
+            const r1 = await turn("m:tundra review auth | m:oasis read the logs | list deps");
+            const r2 = await turn("models:tundra,oasis review the auth flow");
+            const r3 = await turn("models:tundra,oasis review auth | list deps");
+            const r4 = await turn("models:tundra review auth");
+            const r5 = await turn("m:nosuch review auth | list deps");
+            const rCrlf = await turn("m:tundra review auth\r\n---\r\nm:oasis read the logs\r\n---\r\nlist deps");
+            const r5b = await turn("m:nosuch1 a | m:nosuch2 b | m:nosuch3 c | list deps");
+            const r6 = await turn("models:a1,a2,a3,a4,a5,a6,a7 x".replace(/a(\d)/g, "acme-gateway/M$1"));
+            const c1 = await turn("models:tundra,oasis review the auth flow");
+            const c2 = await turn("m:tundra review auth | m:oasis read the logs");
+            const cSame = await turn("models:tundra,tundra review the auth flow");
+            const c3 = await turn(c1.chips[0]?.prompt ?? "", c1.chips[0]?.command);
+            const c4 = await turn(FJ.prompts.COMPARE_LANES.replace("{run}", "Lgone1").replace("{tail}", FJ.tail), "plan");
+            return { pl1: r1, pl2: r2, pl3: r3, pl4: r4, pl5: r5, plCrlf: rCrlf, pl5b: r5b, pl6: r6, cl1: c1, cl2: c2, clSame: cSame, cl3: c3, cl4: c4 };
+        }, "pl-lane");
+        add("PL each lane runs on its own model; a lane without one uses the default", plModels(pl1.reqs).join() === ",acme-gateway/Oasis,acme-gateway/Tundra");
+        add("PL a lane header names its model", pl1.md.includes("### 1. review auth · Tundra (Model-1, Code generation & refactors)") && pl1.md.includes("### 3. list deps\n"));
+        add("PL each lane shows its own cost", (pl1.md.match(/ · \$0\.0031/g) || []).length === 3);
         add(
             "PL models: runs one task on each model",
-            plModels().join() === "acme-gateway/Oasis,acme-gateway/Tundra" && plRuns().every((a) => a[a.length - 1].startsWith("review the auth flow"))
+            plModels(pl2.reqs).join() === "acme-gateway/Oasis,acme-gateway/Tundra" && plPrompts(pl2.reqs).every((r) => String(r.body?.text ?? "").startsWith("review the auth flow"))
         );
-        add("PL a models: lane is titled by its model", pl2.includes("on 2 models") && pl2.includes("### 1. Tundra (Model-1, Code generation & refactors)\n") && pl2.includes("### 2. Oasis ("));
-        const pl3 = await plTurn("models:tundra,oasis review auth | list deps");
-        add("PL models: with a | is refused, nothing runs", plRuns().length === 0 && /takes no `\|`/.test(pl3));
-        const pl4 = await plTurn("models:tundra review auth");
-        add("PL models: with one model is refused, nothing runs", plRuns().length === 0 && /at least two models/.test(pl4));
-        const pl5 = await plTurn("m:nosuch review auth | list deps");
+        add("PL a models: lane is titled by its model", pl2.md.includes("on 2 models") && pl2.md.includes("### 1. Tundra (Model-1, Code generation & refactors)\n") && pl2.md.includes("### 2. Oasis ("));
+        add("PL models: with a | is refused, nothing runs", plPrompts(pl3.reqs).length === 0 && /takes no `\|`/.test(pl3.md));
+        add("PL models: with one model is refused, nothing runs", plPrompts(pl4.reqs).length === 0 && /at least two models/.test(pl4.md));
         add(
             "PL a lane whose model does not resolve fails alone, unrun",
-            plRuns().length === 1 && pl5.includes("_(not run)_") && /not in OpenCode's model list/.test(pl5) && /1\/2 lanes returned/.test(pl5)
+            plPrompts(pl5.reqs).length === 1 && pl5.md.includes("_(not run)_") && /not in OpenCode's model list/.test(pl5.md) && /1\/2 lanes returned/.test(pl5.md)
         );
-        add("PL an unknown lane model refetches the catalog once before refusing", plAll().filter(plIsCatalog).length === 1);
+        add("PL an unknown lane model refetches the catalog once before refusing", plFetches(pl5.reqs) === 1);
         // v188 (F2): three unknown lanes, one fetch — not one per lane.
-        const plCrlf = await plTurn("m:tundra review auth\r\n---\r\nm:oasis read the logs\r\n---\r\nlist deps");
-        add("PL a CRLF `---` prompt runs every lane on its model", plRuns().length === 3 && plModels().join() === ",acme-gateway/Oasis,acme-gateway/Tundra" && /Running \*\*3 lanes\*\*/.test(plCrlf));
-        const pl5b = await plTurn("m:nosuch1 a | m:nosuch2 b | m:nosuch3 c | list deps");
-        add("PL three unknown lane models cost one catalog fetch", plAll().filter(plIsCatalog).length === 1 && plRuns().length === 1 && (pl5b.match(/_\(not run\)_/g) || []).length === 3);
-        const pl6 = await plTurn("models:a1,a2,a3,a4,a5,a6,a7 x".replace(/a(\d)/g, "acme-gateway/M$1"));
-        add("PL models: has no cap either", plRuns().length === 7 && pl6.includes("on 7 models"));
+        add("PL a CRLF `---` prompt runs every lane on its model", plPrompts(plCrlf.reqs).length === 3 && plModels(plCrlf.reqs).join() === ",acme-gateway/Oasis,acme-gateway/Tundra" && /Running \*\*3 lanes\*\*/.test(plCrlf.md));
+        add("PL three unknown lane models cost one catalog fetch", plFetches(pl5b.reqs) === 1 && plPrompts(pl5b.reqs).length === 1 && (pl5b.md.match(/_\(not run\)_/g) || []).length === 3);
+        add("PL models: has no cap either", plPrompts(pl6.reqs).length === 7 && pl6.md.includes("on 7 models"));
 
         // CL: one task on several models gets Compare lanes first; the chip
         // brings the lane answers in as Merge does, and says so after a reload.
-        const clTurn = async (prompt, command = "parallel") => {
-            fs.rmSync(plLog, { force: true });
-            memento.clear();
-            const st = stream();
-            const result = await global.__handler({ prompt, command }, {}, st.response, st.token);
-            return { md: plain(st.chatMarkdown.join("")), result, chips: global.__participant.followupProvider.provideFollowups(result, {}, st.token) || [] };
-        };
         const clLabel = (k) => `${FJ.chips[k].kao} ${FJ.chips[k].label}`;
-        const cl1 = await clTurn("models:tundra,oasis review the auth flow");
         const clCompare = cl1.chips[0];
         add(
             `CL models: with two answers offers Compare lanes, then Merge lanes (${cl1.chips.map((c) => c.label).join(" | ")})`,
             cl1.result?.metadata?.laneSameTask === true && clCompare?.label === clLabel("COMPARE_LANES") && clCompare.command === "plan" &&
                 cl1.chips[1]?.label === clLabel("MERGE_LANES") && /\*\*Compare\*\* or \*\*Merge lanes\*\* below/.test(cl1.md)
         );
-        const cl2 = await clTurn("m:tundra review auth | m:oasis read the logs");
         add("CL different tasks: Merge lanes only", !cl2.result?.metadata?.laneSameTask && !cl2.chips.some((c) => c.label === clLabel("COMPARE_LANES")) && cl2.chips.some((c) => c.label === clLabel("MERGE_LANES")));
         // Two lanes that would run identically (same model, same agent, same
         // task) have nothing to compare: Merge only, no Compare chip.
-        const clSame = await clTurn("models:tundra,tundra review the auth flow");
         add(
             "CL two identical lanes (same model twice) get no Compare chip",
             clSame.result?.metadata?.laneSameTask === undefined && !clSame.chips.some((c) => c.label === clLabel("COMPARE_LANES")) && clSame.chips.some((c) => c.label === clLabel("MERGE_LANES"))
         );
-        const cl3 = await clTurn(clCompare?.prompt ?? "", clCompare?.command);
-        const clTask = plRuns()[0]?.[plRuns()[0].length - 1] ?? "";
+        const clTask = String(plPrompts(cl3.reqs)[0]?.body?.text ?? "");
         add(
             "CL the Compare chip runs one plan turn with both lane answers folded in",
-            cl3.result?.metadata?.kind === "plan" && plRuns().length === 1 && clTask.startsWith("Compare the lane answers from run") &&
+            cl3.result?.metadata?.kind === "plan" && plPrompts(cl3.reqs).length === 1 && clTask.startsWith("Compare the lane answers from run") &&
                 (clTask.match(/## Lane \d/g) || []).length === 2 && /lane answer/.test(clTask)
         );
-        const cl4 = await clTurn(FJ.prompts.COMPARE_LANES.replace("{run}", "Lgone1").replace("{tail}", FJ.tail), "plan");
-        add("CL a Compare chip after a reload runs nothing and says why", plRuns().length === 0 && cl4.md.includes(FJ.prompts.LANES_GONE) && cl4.result?.metadata?.kind === "idle");
+        add("CL a Compare chip after a reload runs nothing and says why", plPrompts(cl4.reqs).length === 0 && cl4.md.includes(FJ.prompts.LANES_GONE) && cl4.result?.metadata?.kind === "idle");
         settings.executable = happy;
         globalMemento.clear();
     }

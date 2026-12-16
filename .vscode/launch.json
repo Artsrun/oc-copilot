@@ -11,13 +11,37 @@
 			"type": "extensionHost",
 			"request": "launch",
 			"args": [
-				"--extensionDevelopmentPath=${workspaceFolder}"
+				"--extensionDevelopmentPath=${workspaceFolder}",
+				"--enable-proposed-api=local.opencode-copilot-bridge"
 			],
 			"outFiles": [
 				"${workspaceFolder}/out/**/*.js"
 			],
 			"preLaunchTask": "${defaultBuildTask}",
 			"stopOnEntry": false
+		},
+		{
+			"name": "OpenCode: Dev Host (CDP 9222 + Inspector 9229)",
+			"type": "extensionHost",
+			"request": "launch",
+			"args": [
+				"--extensionDevelopmentPath=${workspaceFolder}",
+				"--enable-proposed-api=local.opencode-copilot-bridge",
+				"--remote-debugging-port=9222",
+				"--inspect-extensions=9229"
+			],
+			"outFiles": [
+				"${workspaceFolder}/out/**/*.js"
+			],
+			"preLaunchTask": "${defaultBuildTask}",
+			"stopOnEntry": false
+		},
+		{
+			"name": "OpenCode: Attach Renderer (Edge/Chrome DevTools CDP)",
+			"type": "msedge",
+			"request": "attach",
+			"port": 9222,
+			"webRoot": "${workspaceFolder}"
 		},
 		{
 			"name": "OpenCode: Debug verify harness",
