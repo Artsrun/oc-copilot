@@ -259,7 +259,7 @@ const v2 = (base) => {
             let failed = false;
             let inbox;
             let model = {};
-            let tokens;
+            const stepTokens = new Map();
             const costs = new Map();
             const texts = new Map();
             const w = watch(base, id, timeoutMs, token, (ev) => {
@@ -271,7 +271,9 @@ const v2 = (base) => {
                 }
                 else if (ev.type === "message.updated" && info.sessionID === id) {
                     model = info.providerID ? info : model;
-                    tokens = info.tokens ?? tokens;
+                    if (typeof info.id === "string" && info.tokens && typeof info.tokens === "object") {
+                        stepTokens.set(info.id, info.tokens);
+                    }
                     if (typeof info.id === "string" && typeof info.cost === "number") {
                         costs.set(info.id, info.cost);
                     }
@@ -283,13 +285,20 @@ const v2 = (base) => {
                     failed = true;
                 }
                 else if (ev.type === "session.idle" && p.sessionID === id && inbox && (delivered.has(inbox) || failed)) {
-                    const t = tokens;
+                    const t = stepTokens.size
+                        ? [...stepTokens.values()].reduce((acc, s) => ({
+                            input: acc.input + (s.input ?? 0),
+                            output: acc.output + (s.output ?? 0),
+                            reasoning: acc.reasoning + (s.reasoning ?? 0),
+                            cache: { read: acc.cache.read + (s.cache?.read ?? 0), write: acc.cache.write + (s.cache?.write ?? 0) }
+                        }), { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } })
+                        : undefined;
                     return {
                         info: {
                             sessionID: id,
                             providerID: model.providerID,
                             modelID: model.modelID,
-                            ...(t ? { tokens: { ...t, total: (t.input ?? 0) + (t.output ?? 0) + (t.reasoning ?? 0) } } : {}),
+                            ...(t ? { tokens: { ...t, total: t.input + t.output + t.reasoning } } : {}),
                             cost: [...costs.values()].reduce((n, c) => n + c, 0)
                         },
                         parts: [...texts].map(([pid, text]) => ({ id: pid, type: "text", text }))

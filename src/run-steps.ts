@@ -2,7 +2,7 @@
 // reasoning as keyed deltas, the model that answered. Shared by both runners so
 // the CLI and the server give identical steps. Pure over its arguments.
 import { truncate } from "./core";
-import { ProviderRetry, RunMetrics, RunOptions, StepRecord, emptyTokens, stepOutput, toolFilePath } from "./metrics";
+import { ProviderRetry, RunMetrics, RunOptions, StepRecord, TokenUsage, contextOf, emptyTokens, stepOutput, toolFilePath } from "./metrics";
 
 // ---------------------------------------------------------------------------
 // Streaming. 1.18.32 sends text and reasoning as `message.part.delta`
@@ -263,6 +263,10 @@ export function applyServerPart(
     if (type === "step-finish" || type === "step_finish") {
         if (typeof part.reason === "string" && part.reason) {
             metrics.finishReason = part.reason;
+        }
+        const tokens = part.tokens as TokenUsage | undefined;
+        if (tokens) {
+            metrics.context = contextOf(tokens) || metrics.context;
         }
         return;
     }

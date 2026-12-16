@@ -3,6 +3,20 @@
 Full release history, newest first; releases before the last one are condensed
 to their summary and headlines. The README ships the last five.
 
+### 0.0.252
+
+- **Fixed: multi-step OpenCode 2 turns now sum token spend across every step while keeping
+  the last step's context size.** `oc-api.ts` overwrote `tokens` on each `message.updated`
+  instead of summing per step message id as it did for `cost`, and `applyServerPart` ignored
+  `step-finish` tokens; in a 3-step turn (`25000 + 300 + 400` input), `tokensIn` reported
+  only the last step (`400` instead of `25700`). Found while porting `CX` to OpenCode 2.
+  Check `CX`.
+- **Fixed on Windows (`core.autocrlf=true`): `.gitattributes` pins `out/**` to LF**, so
+  `tsc` no longer marks all 46 compiled files modified after a build. Check `BG` (REFS).
+- **Suite on OpenCode 2**: groups `U`, `X`, `LN`, `CX`, `AP`, `SG`, `BK`, `PL` and `CL`
+  now run against the 2.x server fake (`oc2Use`), each verified red under a mutant (`U` 2,
+  `X`/`LN` 2, `CX` 5, `AP` 2, `SG` 1, `BK` 4, `PL`/`CL` 9).
+
 ### 0.0.251
 
 - **`/btw <question>`**: a side question answered from this chat's OpenCode session,

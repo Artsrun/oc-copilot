@@ -648,6 +648,15 @@ All under `opencodeCopilotBridge.`.
 
 The last five releases; the full history is `CHANGELOG.md` in the repository.
 
+### 0.0.252
+
+- **Fixed: multi-step OpenCode 2 turns sum token spend across every step while keeping
+  the last step's context size.** Check `CX`.
+- **Fixed on Windows (`core.autocrlf=true`): `.gitattributes` pins `out/**` to LF** so a
+  build leaves a clean working tree. Check `BG`.
+- **Suite on OpenCode 2**: groups `U`, `X`, `LN`, `CX`, `AP`, `SG`, `BK`, `PL` and `CL`
+  moved from 1.x CLI fakes to the 2.x server fake.
+
 ### 0.0.251
 
 - **`/btw <question>`**: a side question answered from this chat's OpenCode session,
@@ -693,12 +702,4 @@ The last five releases; the full history is `CHANGELOG.md` in the repository.
 - **Fixed: an `otlpEndpoint` the bridge cannot post to (`localhost:4318`, no scheme)
   no longer fails a finished OpenCode 2 run and sends its prompt twice**; it costs one
   log line. An error span carries no error text. Check `TP`.
-
-### 0.0.247
-
-- **Bridge spans: each OpenCode 2 run is one trace.** Every request the bridge makes
-  of OpenCode in a run carries its W3C `traceparent`, so OpenCode's own request spans
-  join it; the trace id is logged beside the session id and kept in the turn's metadata.
-  With `otlpEndpoint` set, the bridge also exports the run's span (agent, session,
-  model, outcome; never prompt text). Checks `TP`, `MP`.
 

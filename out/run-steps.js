@@ -199,6 +199,10 @@ function applyServerPart(part, metrics, options, started, emitted, tools, cursor
         if (typeof part.reason === "string" && part.reason) {
             metrics.finishReason = part.reason;
         }
+        const tokens = part.tokens;
+        if (tokens) {
+            metrics.context = (0, metrics_1.contextOf)(tokens) || metrics.context;
+        }
         return;
     }
     if (type === "tool" || type === "tool_use") {
