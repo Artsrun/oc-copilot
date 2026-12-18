@@ -650,6 +650,24 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
         // OCB_TRIAGE_LOG: when each check was added, so a fake run is counted for the check after it.
         if (process.env.OCB_TRIAGE_LOG) fs.appendFileSync(process.env.OCB_TRIAGE_LOG + ".checks", JSON.stringify({ t: Date.now(), name: String(name) }) + "\n");
     };
+    // OCB_TRIAGE_LOG (0.0.254): the suite's own servers that answer as OpenCode 1 (v5, the J*
+    // servers, …) are 1.x fakes too, and writeFake never sees them: each request on a 1.x path
+    // is logged, named by the line that made the server. 2.x is `/api/…` (fake-opencode2.js).
+    if (process.env.OCB_TRIAGE_LOG) {
+        const nodeHttp = require("node:http");
+        const made = nodeHttp.createServer;
+        const ONE = /^\/(global|session|agent|event|config|provider|file|find|path|project|tui|command|log|app|instance|experimental|auth)(\/|$)/;
+        nodeHttp.createServer = (...args) => {
+            const at = new Error().stack.split("\n")[2]?.match(/verify-chat-output\.js:(\d+)/)?.[1] ?? "?";
+            const handler = args.find((a) => typeof a === "function");
+            if (!handler) return made(...args);
+            const counted = (req, res) => {
+                if (ONE.test((req.url ?? "").split("?")[0])) fs.appendFileSync(process.env.OCB_TRIAGE_LOG, JSON.stringify({ t: Date.now(), fake: `server@${at}`, two: false, http: true }) + "\n");
+                return handler(req, res);
+            };
+            return made(...args.map((a) => (a === handler ? counted : a)));
+        };
+    }
 
     // AR: a fake's records are renamed into place, never rewritten in place (see writeFake).
     {
@@ -1604,16 +1622,24 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     add("Z catalog parser dedupes", new Set(parsed).size === parsed.length);
     add("Z catalog parser strips list bullets", parsed.includes("anthropic/claude-sonnet-5"));
 
-    // Tier 1: live. The happy fake prints JSON events, not model ids, so use a
-    // dedicated fake that behaves like `opencode models`.
-    const modelsFake = writeFake("fake-models.js", []);
-    fs.appendFileSync(
-        modelsFake.replace(/\.cmd$/, ""),
-        "process.stdout.write('acme/one\\nacme/two\\n');\n"
-    );
-    globalMemento.clear();
-    const live = await ext.__test.getModelCatalog(modelsFake, work);
-    add("Z tier 1 fetches live", live.source === "live" && live.models.length === 2);
+    // Tier 1: live, from OpenCode 2's own server (0.0.254: `GET /api/model`; `opencode
+    // models --verbose` is 1.x's, MC). A turn starts the server; the catalog it cached is
+    // cleared so the read below is the server's answer.
+    const zSavedAgentModel = process.env.FAKE_OC2_AGENT_MODEL;
+    process.env.FAKE_OC2_AGENT_MODEL = "probe/other";
+    const { live, zAsked } = await oc2Use(async () => {
+        memento.clear();
+        const zs = stream();
+        await global.__handler({ prompt: "warm the server for the catalog" }, {}, zs.response, zs.token);
+        globalMemento.clear();
+        const from = oc2Reqs().length;
+        const got = await ext.__test.getModelCatalog(settings.executable, work);
+        return { live: got, zAsked: oc2Reqs().slice(from).filter((r) => r.method === "GET" && r.path === "/api/model").length };
+    });
+    if (zSavedAgentModel === undefined) delete process.env.FAKE_OC2_AGENT_MODEL;
+    else process.env.FAKE_OC2_AGENT_MODEL = zSavedAgentModel;
+    add(`Z tier 1 fetches live from the OpenCode 2 server (${live.source}: ${live.models.join(", ")}; GET /api/model ×${zAsked})`,
+        live.source === "live" && live.models.join() === "probe/scripted,probe/other" && zAsked >= 1);
 
     // Tier 2: cached — a broken executable must not lose the list.
     const cached = await ext.__test.getModelCatalog("definitely-not-a-real-binary", work);
@@ -1674,19 +1700,28 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     vscodeStub.window.activeTextEditor = undefined;
 
     // A turn in a multi-root workspace must say which root it used.
+    // On OpenCode 2 (0.0.254): the folder is the session's `location.directory`.
     settings.executable = happy;
     settings.chatDensity = "full";
+    const aaCreatedIn = () => oc2Reqs().filter((r) => r.method === "POST" && r.path === "/api/session").map((r) => r.body?.location?.directory);
     memento.clear();
     const aa = stream();
-    await global.__handler({ prompt: "which root?" }, {}, aa.response, aa.token);
+    const aaDirs = await oc2Use(async () => {
+        await global.__handler({ prompt: "which root?" }, {}, aa.response, aa.token);
+        return aaCreatedIn();
+    });
     add("AA the reply names the chosen root", plain(aa.chatMarkdown.join("")).includes(`${M.folder} \`root-a\``));
+    add(`AA …and OpenCode 2's session is made in that root (${aaDirs.join(", ")})`, aaDirs.length === 1 && samePath(aaDirs[0], work));
 
     // ...and must NOT add that noise when there is only one root.
     vscodeStub.workspace.workspaceFolders = [rootA];
     memento.clear();
     const aa2 = stream();
-    await global.__handler({ prompt: "single root" }, {}, aa2.response, aa2.token);
-    add("AA single root adds no folder banner", !aa2.chatMarkdown.join("").includes(M.folder));
+    const aa2Sent = await oc2Use(async () => {
+        await global.__handler({ prompt: "single root" }, {}, aa2.response, aa2.token);
+        return oc2Prompts();
+    });
+    add(`AA single root adds no folder banner (${aa2Sent.length} prompt)`, aa2Sent.length === 1 && !aa2.chatMarkdown.join("").includes(M.folder));
 
 // AB: completion notifications mirror chat.notifyWindowOnResponseReceived.
     const notes = [];
@@ -2063,15 +2098,16 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
 
     // CD: an aborted step reporting cost 0 and no tokens is a run with no output,
     // not one with known usage.
-    const zeroFake = writeFake("fake-zero.js", [
-        { type: "step_finish", sessionID: "ses_z", part: { reason: "abort", cost: 0, tokens: { input: 0, output: 0, reasoning: 0, total: 0, cache: { read: 0, write: 0 } } } }
-    ]);
-    settings.executable = zeroFake;
+    // On OpenCode 2 (0.0.254): the step ends `abort` with zero tokens and cost, no text.
+    oc2Script("cd-zero", { events: [{ step: { finish: "abort", tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 } }] });
     memento.clear();
     const cd = stream();
-    await global.__handler({ prompt: "an aborted step with zero usage" }, {}, cd.response, cd.token);
+    const cdSent = await oc2Use(async () => {
+        await global.__handler({ prompt: "an aborted step with zero usage [[script:cd-zero]]" }, {}, cd.response, cd.token);
+        return oc2Prompts();
+    });
     // v165: emptyRunDiagnosis is disabled, so the reply is the short no-output line.
-    add("CD zero-cost zero-token steps do not claim usage is known", /returned no output|usage n\/a|no token usage|without producing/.test(cd.chatMarkdown.join("")));
+    add(`CD zero-cost zero-token steps do not claim usage is known (${cdSent.length} prompt)`, cdSent.length === 1 && /returned no output|usage n\/a|no token usage|without producing/.test(cd.chatMarkdown.join("")));
 
     // SE (v212): a run that exits non-zero with no error event and no text left
     // its reason on stderr, and chat said only "returned no output" — no reason,
@@ -2150,29 +2186,42 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     {
         const hostOtlp = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
         process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "http://host-env.invalid:4318";
-        const otTurn = async (prompt) => { const st = stream(); await global.__handler({ prompt }, {}, st.response, st.token); return lastEnv("fake-ok.js").otlp; };
+        // On OpenCode 2 (0.0.254) the exporter is the `serve` process: each turn starts one
+        // (oc2Use stops it after), and its spawn environment is read back.
+        const otServe = path.basename(oc2Fake).replace(/\.cmd$/, "");
+        const otTurn = (prompt) => oc2Use(async () => {
+            fs.rmSync(path.join(work, `${otServe}.env`), { force: true });
+            const st = stream();
+            await global.__handler({ prompt }, {}, st.response, st.token);
+            return { otlp: lastEnv(otServe).otlp, sent: oc2Prompts().length };
+        });
         settings.otlpEndpoint = "http://127.0.0.1:4318";
         const ot1 = await otTurn("otlp to a URL");
-        add(`OT a URL in otlpEndpoint reaches the spawn as OTEL_EXPORTER_OTLP_ENDPOINT (${ot1})`, ot1 === "http://127.0.0.1:4318");
+        add(`OT a URL in otlpEndpoint reaches OpenCode 2's serve as OTEL_EXPORTER_OTLP_ENDPOINT (${ot1.otlp}, ${ot1.sent} prompt)`, ot1.otlp === "http://127.0.0.1:4318" && ot1.sent === 1);
         settings.otlpEndpoint = " Off ";
         const ot2 = await otTurn("otlp off");
-        add(`OT "off" removes the host's endpoint from the spawn (${ot2})`, ot2 === null);
+        add(`OT "off" removes the host's endpoint from the spawn (${ot2.otlp})`, ot2.otlp === null && ot2.sent === 1);
         settings.otlpEndpoint = "";
         const ot3 = await otTurn("otlp inherited");
-        add(`OT empty passes the host's own endpoint (${ot3})`, ot3 === "http://host-env.invalid:4318");
+        add(`OT empty passes the host's own endpoint (${ot3.otlp})`, ot3.otlp === "http://host-env.invalid:4318" && ot3.sent === 1);
         // A running server keeps the environment it started with: a change stops it.
         const otLog = logLines.length;
-        workspaceEvents.configuration.forEach((cb) => cb({ affectsConfiguration: (key) => key === "opencodeCopilotBridge" || key === "opencodeCopilotBridge.otlpEndpoint" }));
+        await oc2Use(async () => {
+            const st = stream();
+            await global.__handler({ prompt: "otlp before a change" }, {}, st.response, st.token);
+            workspaceEvents.configuration.forEach((cb) => cb({ affectsConfiguration: (key) => key === "opencodeCopilotBridge" || key === "opencodeCopilotBridge.otlpEndpoint" }));
+        });
         add("OT a changed otlpEndpoint stops this window's server", logLines.slice(otLog).some((l) => /otlpEndpoint changed: the managed server stops/.test(l)));
         // Diagnose says where OpenCode's spans and logs go, and that the logs hold prompts.
         const previousOpenTextDocument = vscodeStub.workspace.openTextDocument;
         const previousShowTextDocument = vscodeStub.window.showTextDocument;
+        // On OpenCode 2 (0.0.254): Diagnose's catalog row runs `opencode models` on the 2.x fake.
         const otDoc = async () => {
             let doc = "";
             Object.assign(vscodeStub.workspace, { openTextDocument: async (o) => ((doc = o.content), {}) });
             vscodeStub.window.showTextDocument = async () => undefined;
             try {
-                await registeredCommands.get("opencodeCopilotBridge.diagnose")();
+                await oc2Use(() => registeredCommands.get("opencodeCopilotBridge.diagnose")());
             } finally {
                 if (previousOpenTextDocument === undefined) delete vscodeStub.workspace.openTextDocument;
                 else vscodeStub.workspace.openTextDocument = previousOpenTextDocument;
@@ -2647,32 +2696,41 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     const lnChat = plain(ln.chatMarkdown.join(""));
     add(`LN nine lanes run, and the merge line says it keeps the first 8 (${lnSent.length} prompts)`, lnSent.length === 9 && new Set(lnSent.map((p) => p.session)).size === 9 && /\*\*9\/9 lanes returned\.\*\*/.test(lnChat) && /first 8 lanes/.test(lnChat));
 
-    // CE: /ping never calls a model.
+    // CE: /ping never calls a model. On OpenCode 2 (0.0.254): /ping starts no server, it
+    // reports this window's; a turn starts it, then the pings add no session or prompt.
     memento.clear();
     const ce = stream();
-    await global.__handler({ prompt: "", command: "ping" }, {}, ce.response, ce.token);
+    const ceZero = stream();
+    const ceCap = stream();
+    const ceFloor = stream();
+    const savedCeTimeout = settings.timeoutMs;
+    const ceSeen = await oc2Use(async () => {
+        const warm = stream();
+        await global.__handler({ prompt: "start the server before ping" }, {}, warm.response, warm.token);
+        const from = { reqs: oc2Reqs().length, created: oc2Created(), prompts: oc2Prompts().length };
+        await global.__handler({ prompt: "", command: "ping" }, {}, ce.response, ce.token);
+        settings.timeoutMs = 0;
+        await global.__handler({ prompt: "", command: "ping" }, {}, ceZero.response, ceZero.token);
+        settings.timeoutMs = 180000;
+        await global.__handler({ prompt: "", command: "ping" }, {}, ceCap.response, ceCap.token);
+        settings.timeoutMs = 1;
+        await global.__handler({ prompt: "", command: "ping" }, {}, ceFloor.response, ceFloor.token);
+        settings.timeoutMs = savedCeTimeout;
+        return { asked: oc2Reqs().slice(from.reqs).filter((r) => r.method === "GET").length, created: oc2Created() - from.created, prompts: oc2Prompts().length - from.prompts };
+    });
     const chatCE = ce.chatMarkdown.join("");
-    add("CE /ping reports reachability", /Bridge is reachable|cannot reach OpenCode/.test(chatCE));
-    add("CE /ping states it cost nothing", /cost nothing/.test(chatCE));
+    const ceRow = plain(chatCE).split("\n").find((l) => l.startsWith("| server |")) ?? "";
+    add(`CE /ping reports reachability: this window's OpenCode 2 server, asked (${ceSeen.asked} GETs; ${ceRow.slice(0, 120)})`,
+        /Bridge is reachable/.test(chatCE) && /healthy on 127\.0\.0\.1:\d+ · OpenCode 2\./.test(ceRow) && ceSeen.asked >= 1);
+    add(`CE /ping states it cost nothing, and made no session or prompt (${ceSeen.created} sessions, ${ceSeen.prompts} prompts)`, /cost nothing/.test(chatCE) && ceSeen.created === 0 && ceSeen.prompts === 0);
     // v167: the row names whichever policy is actually armed. With the wall
     // clock off by default there is no "Ns cap" to print, and printing one
     // anyway was how the old message sent people to raise a setting that was
     // not involved in stopping their run.
     add("CE /ping shows the timeout policy in force", /wall.clock|idle/.test(chatCE));
-    const savedCeTimeout = settings.timeoutMs;
-    settings.timeoutMs = 0;
-    const ceZero = stream();
-    await global.__handler({ prompt: "", command: "ping" }, {}, ceZero.response, ceZero.token);
     add("CE /ping says so when no wall clock is armed", /no wall-clock cap/.test(ceZero.chatMarkdown.join("")));
-    settings.timeoutMs = 180000;
-    const ceCap = stream();
-    await global.__handler({ prompt: "", command: "ping" }, {}, ceCap.response, ceCap.token);
     add("CE /ping names an explicit wall clock", /180s wall clock/.test(ceCap.chatMarkdown.join("")));
-    settings.timeoutMs = 1;
-    const ceFloor = stream();
-    await global.__handler({ prompt: "", command: "ping" }, {}, ceFloor.response, ceFloor.token);
     add("CE a 1 ms timeoutMs is floored to 1s, as /ping shows", /\b1s wall clock/.test(ceFloor.chatMarkdown.join("")));
-    settings.timeoutMs = savedCeTimeout;
 
     // CF: vague-prompt clarification, and the narrowness that the harness forced.
     add("CF a bare connectivity word is vague", ext.__test.isVaguePrompt("ping") && ext.__test.isVaguePrompt("hello"));
@@ -2686,13 +2744,18 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     add("CF a filename is not vague", !ext.__test.isVaguePrompt("App.js") && !ext.__test.isVaguePrompt("src/x"));
     memento.clear();
     const cf = stream();
-    await global.__handler({ prompt: "ping" }, {}, cf.response, cf.token);
-    add("CF a vague prompt is clarified, not run", /too short for me to act on/.test(cf.chatMarkdown.join("")));
+    const cf2 = stream();
+    const cfSent = await oc2Use(async () => {
+        await global.__handler({ prompt: "ping" }, {}, cf.response, cf.token);
+        const first = oc2Prompts().length;
+        await global.__handler({ prompt: "ping" }, {}, cf2.response, cf2.token);
+        return { first, then: oc2Prompts() };
+    });
+    add(`CF a vague prompt is clarified, not run (${cfSent.first} prompts)`, /too short for me to act on/.test(cf.chatMarkdown.join("")) && cfSent.first === 0);
     // v180: Run it anyway is a chip only — the body button duplicated it (FU).
     add("CF clarification offers no run-it-anyway BUTTON", cf.buttons.length === 0);
-    const cf2 = stream();
-    await global.__handler({ prompt: "ping" }, {}, cf2.response, cf2.token);
-    add("CF sending the same prompt again runs it", !/too short for me to act on/.test(cf2.chatMarkdown.join("")));
+    add(`CF sending the same prompt again runs it: OpenCode 2 gets it (${cfSent.then.length} prompt)`,
+        !/too short for me to act on/.test(cf2.chatMarkdown.join("")) && cfSent.then.length === 1 && /\bping\b/.test(cfSent.then[0].text));
 
     // CG: timeout policy.
     settings.timeoutMs = 180000;
@@ -2717,7 +2780,7 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     settings.timeoutMs = savedCgTimeout;
 
     // CJ: the progress heartbeat must not inflate Copilot's "Completed N steps".
-    settings.executable = inflight;
+    // On OpenCode 2 (0.0.254): the run holds until the wall clock interrupts it.
     settings.timeoutMs = 4000;
     settings.progressHeartbeatMs = 1000;
     memento.clear();
@@ -2725,8 +2788,12 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     // 0.0.230 (P4): the status bar names the running turn and its time, at milestones.
     // Read at the writer: a 100 ms poll missed `· 3s` when a stall left it up just before the cap (0.0.237).
     const cjBarFrom = statusWrites.length;
-    await global.__handler({ prompt: "a run long enough to tick several times" }, {}, cj.response, cj.token);
+    const cjInterrupts = await oc2Use(async () => {
+        await global.__handler({ prompt: "a run long enough to tick several times [[script:o-hold]]" }, {}, cj.response, cj.token);
+        return oc2Reqs().filter((r) => /\/interrupt$/.test(r.path ?? "")).length;
+    });
     const cjBar = statusWrites.slice(cjBarFrom);
+    add(`ST the wall clock ended OpenCode 2's run (${cjInterrupts} interrupt)`, cjInterrupts >= 1);
     add(`ST the status bar shows the running turn and its time (${[...new Set(cjBar)].join(" | ").slice(0, 200)})`, cjBar.some((t) => /^\$\(sync~spin\) OpenCode · plan · [3-9]s$/.test(t)));
     add("ST …and is back to idle after it", !!lastStatusItem && !/sync~spin/.test(lastStatusItem.text));
     add("CJ progress calls stay well below one per second", cj.progress.length < 8);
@@ -2927,31 +2994,28 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     // cap of tokens, attempt 2 answers. Both cost money. These checks assert the
     // bridge accounts for both, and attributes each to the model that ran it.
 
-    // A fake that always times out, so the chain is forced to advance.
-    const stallFake = writeFake(
-        "fake-stall.js",
-        [
-            { type: "step_finish", sessionID: "ses_hand", part: { reason: "length", cost: 0.05, tokens: { input: 5000, output: 100, reasoning: 0, total: 5100, cache: { read: 0, write: 0 } } } }
-        ],
-        "setTimeout(() => {}, 60000);\n"
-    );
-
-    settings.executable = stallFake;
+    // A run that always times out, so the chain is forced to advance. On OpenCode 2
+    // (0.0.254): the first model's run holds past the wall clock (`onlyModel`: the
+    // fallback gets the plain answer), and the chain moves the session to the next model.
+    oc2Script("ea-stall", { onlyModel: "scripted", hold: true, events: [{ reasoning: "Working through it." }] });
+    const eaSavedAgentModel = process.env.FAKE_OC2_AGENT_MODEL;
+    process.env.FAKE_OC2_AGENT_MODEL = "probe/other";
     settings.timeoutMs = 1200;
     settings.idleTimeoutMs = 0;
-    settings.model = "acme/first";
-    settings.fallbackModels = ["acme/second"];
+    settings.model = "probe/scripted";
+    settings.fallbackModels = ["probe/other"];
     globalMemento.clear();
     memento.clear();
 
     const ea = stream();
-    await global.__handler({ prompt: "force a model handoff" }, {}, ea.response, ea.token);
-
-    const argvAll = fs
-        .readdirSync(work)
-        .filter((f) => f === "fake-stall.js.argv")
-        .map((f) => JSON.parse(fs.readFileSync(path.join(work, f), "utf8")));
-    add("EA the chain advanced to the fallback model", argvAll.length > 0 && argvAll[0].includes("acme/second"));
+    const eaRun = await oc2Use(async () => {
+        await global.__handler({ prompt: "force a model handoff [[script:ea-stall]]" }, {}, ea.response, ea.token);
+        return { models: oc2Reqs().filter((r) => r.method === "POST" && /\/model$/.test(r.path ?? "")).map((r) => r.body?.model?.id), prompts: oc2Prompts() };
+    });
+    if (eaSavedAgentModel === undefined) delete process.env.FAKE_OC2_AGENT_MODEL;
+    else process.env.FAKE_OC2_AGENT_MODEL = eaSavedAgentModel;
+    add(`EA the chain advanced to the fallback model (models ${eaRun.models.join(",")}; ${eaRun.prompts.length} prompts)`,
+        eaRun.models.at(-1) === "other" && eaRun.prompts.length === 2 && eaRun.prompts[0].session === eaRun.prompts[1].session && /Hello from the scripted model\./.test(ea.chatMarkdown.join("")));
 
     // The chain must be bounded: an unbounded fallbackModels list multiplies the
     // cap by its length, so ten fallbacks would allow a 30-minute turn.
@@ -3460,20 +3524,29 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     );
 
     // With density gone the reply is the answer, not the answer plus a run report.
+    // On OpenCode 2 (0.0.254): A's happy turn, its thought and two tools.
     memento.clear();
     const gdQuiet = stream();
-    await global.__handler({ prompt: "Why does login redirect loop?" }, { history: [] }, gdQuiet.response, gdQuiet.token);
-    const gdChat = gdQuiet.chatMarkdown.join("");
-    add("GD the default reply still carries the answer", gdChat.includes("stale cookie"));
-    add("GD the default reply has no Working list", !gdChat.includes("**Working**"));
-    add("GD the default reply has no metrics footer", !/> 🤓 /.test(gdChat));
-
-    // No transcript is written at all — the workspace stays clean, asserted by
-    // reading the disk back after a real turn.
-    memento.clear();
     const gdTurn = stream();
-    await global.__handler({ prompt: "append to me" }, { history: [] }, gdTurn.response, gdTurn.token);
-    add("GD a turn writes no transcript at all", !fs.existsSync(path.join(work, "sessions", "ses_test.md")));
+    const gdSent = await oc2Use(async () => {
+        await global.__handler({ prompt: "Why does login redirect loop? [[script:a-happy]]" }, { history: [] }, gdQuiet.response, gdQuiet.token);
+        // No transcript is written at all — the workspace stays clean, asserted by
+        // reading the disk back after a real turn.
+        memento.clear();
+        await global.__handler({ prompt: "append to me" }, { history: [] }, gdTurn.response, gdTurn.token);
+        return oc2Prompts();
+    });
+    const gdChat = gdQuiet.chatMarkdown.join("");
+    add(`GD the default reply still carries the answer (${gdSent.length} prompts)`, gdChat.includes("stale cookie") && gdSent.length === 2);
+    // 0.0.254: these two read `**Working**` and `> 🤓 `, which nothing has printed since the
+    // density modes went: green whatever the reply held. The default reply is the answer,
+    // any one-time notice (`>`), and one footer line (`turnFooter`), and nothing else.
+    const gdLines = plain(gdChat).split("\n").map((l) => l.trim()).filter(Boolean);
+    const gdFooter = gdLines.filter((l) => /^\*\d[\d.]*m?s( · [^*]+)?\*$/.test(l));
+    const gdRest = gdLines.filter((l) => !l.includes("stale cookie") && !l.startsWith(">") && !gdFooter.includes(l));
+    add(`GD the default reply is the answer and one footer line, no run report (${gdFooter.length} footer: ${gdFooter[0] ?? "none"}; ${gdRest.length} other lines${gdRest.length ? `: ${gdRest[0].slice(0, 60)}` : ""})`,
+        gdFooter.length === 1 && gdRest.length === 0);
+    add("GD a turn writes no transcript at all", !fs.existsSync(path.join(work, "sessions")));
 
     // HA: the extension had no surface of its own. With no `icon` in the manifest
     // the Extensions view AND the @oc chat avatar both fell back to the
@@ -4986,13 +5059,13 @@ const lbProvider = (global.__participant || {}).followupProvider;
     const fu2c = fuChips(fu2r);
     add("FU2 a clarified /dev turn's chip stays on /dev", fu2r.metadata.kind === "clarify" && fu2c.length === 1 && fu2c[0].command === "dev");
 
-    settings.executable = inflight;
     settings.timeoutMs = 1200;
     settings.fallbackModels = [];
     memento.clear();
     const fu3 = stream();
-    const fu3r = await global.__handler({ prompt: "will time out again" }, {}, fu3.response, fu3.token);
+    const fu3r = await oc2Use(() => global.__handler({ prompt: "will time out again [[script:o-hold]]" }, {}, fu3.response, fu3.token));
     const fu3c = fuChips(fu3r);
+    add(`FU3 the run timed out on OpenCode 2 (${fu3r?.metadata?.timedOut})`, fu3r?.metadata?.timedOut === true);
     add("FU3 timeout: no action is both a button and a chip", fuOverlap(fu3.buttons, fu3c).length === 0);
     add("FU3 timeout: Retry is a chip", fu3c.some((c) => c.label === L.RETRY));
     add("FU3 timeout: the debug log stays a button", fu3.buttons.some((b) => b.command === "opencodeCopilotBridge.showLog"));
@@ -5030,42 +5103,51 @@ const lbProvider = (global.__participant || {}).followupProvider;
 
     // FV: a one-word prompt WITH an attachment is a task (the v179 screenshot:
     // `do` + chat.js:370 selected was refused).
+    // On OpenCode 2 (0.0.254): what reached it is the posted prompt.
     memento.clear();
     const fv = stream();
-    const fvBefore = (lastArgv("fake-ok.js") || []).join("\u0000");
-    const fvr = await global.__handler(
-        { prompt: "do", references: [{ id: "vscode.file", value: { fsPath: attached, scheme: "file" } }] },
-        {},
-        fv.response,
-        fv.token
-    );
-    const fvArgv = lastArgv("fake-ok.js") || [];
-    add("FV a one-word prompt with an attachment runs", fvr.metadata.kind !== "clarify" && !/too short for me to act on/.test(fv.chatMarkdown.join("")));
-    add("FV and the run actually reached OpenCode", fvArgv.join("\u0000") !== fvBefore && /src\/login\.ts/.test(fvArgv[fvArgv.length - 1] || ""));
-    // v181: the gate guards a session's FIRST message only, so start fresh.
-    memento.clear();
     const fv2 = stream();
-    await global.__handler({ prompt: "blip" }, {}, fv2.response, fv2.token);
-    add("FV the same word with NO attachment is still clarified", /too short for me to act on/.test(fv2.chatMarkdown.join("")));
+    const fvRun = await oc2Use(async () => {
+        const r = await global.__handler(
+            { prompt: "do", references: [{ id: "vscode.file", value: { fsPath: attached, scheme: "file" } }] },
+            {},
+            fv.response,
+            fv.token
+        );
+        const sent = oc2Prompts();
+        // v181: the gate guards a session's FIRST message only, so start fresh.
+        memento.clear();
+        await global.__handler({ prompt: "blip" }, {}, fv2.response, fv2.token);
+        return { r, sent, after: oc2Prompts().length };
+    });
+    const fvr = fvRun.r;
+    add("FV a one-word prompt with an attachment runs", fvr.metadata.kind !== "clarify" && !/too short for me to act on/.test(fv.chatMarkdown.join("")));
+    add(`FV and the run actually reached OpenCode (${fvRun.sent.length} prompt)`, fvRun.sent.length === 1 && /src\/login\.ts/.test(fvRun.sent[0].text));
+    add(`FV the same word with NO attachment is still clarified (${fvRun.after - fvRun.sent.length} more prompts)`, /too short for me to act on/.test(fv2.chatMarkdown.join("")) && fvRun.after === fvRun.sent.length);
 
     // ==================== v181 ====================
     // VG: the vague gate is a FIRST-message gate. Mid-session, `yes` / `go` /
     // `do` answer the agent's last question; v180 blocked them.
+    // On OpenCode 2 (0.0.254): one server, so the second turn's session is the first's.
     memento.clear();
     const vg0 = stream();
-    const vg0r = await global.__handler({ prompt: "start a real session for vg" }, {}, vg0.response, vg0.token);
-    add("VG a real first turn opens a session", typeof vg0r.metadata.sessionId === "string");
-    const vgHistory = { history: [{ participant: "opencodeCopilotBridge.chat", result: vg0r, prompt: "start a real session for vg" }] };
-    const vgBefore = (lastArgv("fake-ok.js") || []).join("\u0000");
     const vg1 = stream();
-    const vg1r = await global.__handler({ prompt: "go" }, vgHistory, vg1.response, vg1.token);
-    const vgArgv = lastArgv("fake-ok.js") || [];
-    add("VG a one-word reply mid-session is not clarified", vg1r.metadata.kind !== "clarify" && !/too short for me to act on/.test(vg1.chatMarkdown.join("")));
-    add("VG and it reached OpenCode in the same session", vgArgv.join("\u0000") !== vgBefore && vgArgv.includes(vg0r.metadata.sessionId));
-    memento.clear();
     const vg2 = stream();
-    const vg2r = await global.__handler({ prompt: "go" }, {}, vg2.response, vg2.token);
-    add("VG the same word as a FIRST message is still clarified", vg2r.metadata.kind === "clarify");
+    const vg = await oc2Use(async () => {
+        const vg0r = await global.__handler({ prompt: "start a real session for vg" }, {}, vg0.response, vg0.token);
+        const vgHistory = { history: [{ participant: "opencodeCopilotBridge.chat", result: vg0r, prompt: "start a real session for vg" }] };
+        const vg1r = await global.__handler({ prompt: "go" }, vgHistory, vg1.response, vg1.token);
+        const sent = oc2Prompts();
+        memento.clear();
+        const vg2r = await global.__handler({ prompt: "go" }, {}, vg2.response, vg2.token);
+        return { vg0r, vg1r, vg2r, sent, after: oc2Prompts().length };
+    });
+    const { vg0r, vg1r, vg2r } = vg;
+    add("VG a real first turn opens a session", typeof vg0r.metadata.sessionId === "string");
+    add("VG a one-word reply mid-session is not clarified", vg1r.metadata.kind !== "clarify" && !/too short for me to act on/.test(vg1.chatMarkdown.join("")));
+    add(`VG and it reached OpenCode in the same session (${vg.sent.map((p) => p.session).join(", ")})`,
+        vg.sent.length === 2 && vg.sent[1].session === vg0r.metadata.sessionId && vg.sent[0].session === vg.sent[1].session && /^go\b/.test(vg.sent[1].text));
+    add(`VG the same word as a FIRST message is still clarified (${vg.after - vg.sent.length} more prompts)`, vg2r.metadata.kind === "clarify" && vg.after === vg.sent.length);
     add("VG isVaguePrompt: one regex, same verdicts", ["ping", "stuff", "hello!"].every(ext.__test.isVaguePrompt) && !["run tests", "App.js", "x1", "src/x", "a_b", "abcdefghijklm"].some(ext.__test.isVaguePrompt));
 
     // KM: every emoji is a kaomoji now, every chip reads from followups.json.

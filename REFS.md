@@ -5,6 +5,167 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## Batch 6 on the 2.x fake, and the 1.x servers the triage missed (2026-12-18)
+
+**Dated 2026-12-18.** The triage counted `writeFake` runs only. The suite also runs 15 servers of
+its own in-process (`http.createServer`) that answer OpenCode 1's routes, and none passes through
+`writeFake`. With `OCB_TRIAGE_LOG` set, the suite now wraps `createServer` and logs each request
+on a 1.x path, named by the line that made the server. At `d33497d` (batch 5 merged) that run
+printed **86 groups, not 68**: 710 requests, and about 20 groups the old table never listed
+(`PS`, `RO`, `PM`, `SC`, `AT`, `SU`, `SR`, `VN`, `LT6`, `LT7`, `CQ`, `JB`, `JD`, `JG`, `SL`, `DS`,
+and the 1.x halves of `CX` and `TW`).
+
+Where the 1.x requests go after this batch (line numbers at this commit):
+
+| Server (line made) | Requests | Groups its requests land on |
+| --- | --- | --- |
+| `v5` (6095) | 511 | `PA` `PS` `HQ` `DM` `RO` `PM` `FC` `RE` `RX` `SC` `AT` `LA` `RT` `ST` `CP` `SU` `SR` `VN` `LT7` `CQ` `EF` `CX` |
+| 8605 | 59 | `SL` `RV` |
+| 4423 | 39 | `LT1`–`LT6` |
+| 5766 | 30 | `TK` `SP` |
+| 3073 | 25 | `RE` `FC` (the `FA`–`FC` server) |
+| 3681, 3771, 3965, 4044 | 5, 7, 9, 5 | `JB`, `JD`, `JF`, `JG` |
+| 8161, 8866, 8899 | 1, 1, 5 | `MC`, `SV`, `ID` |
+| 9623, 9806, 9912 | 4, 5, 4 | `TW`, `DS`, `DT` |
+
+A request counts for the check added after it, so neighbouring groups trade one between runs
+(`FB` showed one in a run and none in the next). The rest of the port goes by server block, not
+by group code; `v5` is 511 of the 710.
+
+Not OpenCode: `UP` runs a fake VS Code CLI (`fake-code.js`, which the triage now leaves out), and
+`EX` runs nothing. The old table credited each of them with `RX`'s slow `agent list` child: it
+logs its start after Stop, and after `EX`'s instant checks.
+
+`RX`'s cold half is 1.x's `opencode agent list` on the CLI transport, so it goes with OpenCode 1.
+Its server half runs on `v5` and is still to port. On 2.x the injected rules come after the config
+files' rules (2.0.29 and 2.0.32 measured; AGENTS §7), so the 1.x key-merge leak has no 2.x form.
+`readOnlyLeaks` still judges what `GET /api/agent` lists.
+
+Batch 6 moved 12 groups to the 2.x fake:
+- `Z`: its tier 1 now reads `GET /api/model`.
+- `AA`, `CD`, `CE`, `CF`, `OT`, `EA`, `GD`, `FU3`, `FV` and `VG`.
+- `ST`: its wall-clock turn, with `CJ`. Its other check lives in `v5`.
+
+**75 groups are left: 52 to port (a few in part), 23 go with OpenCode 1.** "Goes with OpenCode 1"
+replaces "goes with the CLI": it covers the CLI and 1.x's own server shapes. The class is a
+proposal, to confirm when the group is taken up.
+
+Each group has a mutant that turned it red, and no other group. They were read from a scratch copy
+of the suite that stops after `VG`; that copy was not committed.
+
+| Mutant | Red |
+| --- | --- |
+| the 2.x session is made in another folder | `AA` 1 |
+| the no-output line reworded | `CD` 1 |
+| `/ping`'s server health throws | `CE` 1 |
+| a clarified prompt is not remembered | `CF` 1 |
+| the catalog never asks a server | `Z` 3 |
+| a timeout sends no interrupt | `ST` 1 |
+| `otlpEndpoint` not put on the spawn | `OT` 1 |
+| a timeout never hands off | `EA` 1 |
+| the footer printed twice | `GD` 1 |
+| a timeout gets no Retry chip | `FU3` 1 |
+| attachments no longer pass the vague gate | `FV` 1 |
+| every message is a first message | `VG` 3 |
+
+Found on the way:
+- **`GD`'s two checks were vacuous.** They looked for `**Working**` and `> 🤓 `, which nothing in
+  `src/` has printed since the density modes went. One check now asserts what the default reply
+  is: the answer, any `>` notice, one `turnFooter` line, and nothing else.
+- **`/ping` starts no server.** It reports this window's. With none running on 2.x, its catalog
+  row falls back to the CLI. A real 2.5.1 rejects `opencode models --verbose` (exit 1,
+  "Unrecognized flag") and lists ids for plain `opencode models` (exit 0), measured 2026-12-18. So
+  the bridge's fallback works. The 2.x fake answered `models` with exit 2; it now answers as 2.5.1
+  does, and `OT`'s Diagnose checks run on it.
+- **A cold run does not wait for a just-stopped server.** The probes dispatched on `d33497d`
+  had one red row: `probe-data-folder.js`, 1.19.5 then 2.3.2, "1.x again · still opens the folder".
+  The run's log shows the order. At 14:53:23 the probe stops the 2.x server and starts a cold
+  1.x `opencode run` at once. That run fails at 14:53:24 with "database is locked", and only after
+  it the log reads `serve exited (143)`. A server start awaits the stopped server's exit
+  (`serveGone`, at most `STOP_WAIT_MS`); a cold run does not. The same row failed the same way on
+  2026-12-06 (2.0.29): 2 of 79 data-folder cells in the last 15 probe runs. Cold runs are
+  1.x-only, and a person takes longer to switch executables than the probe does. Not fixed here.
+
+| Group | Checks | 1.x runs | 1.x server requests | 2.x runs | 1.x fakes | Proposed |
+| --- | --- | --- | --- | --- | --- | --- |
+| `RE` | 34 | 3 | 87 | 0 | server@3073, server@6095, fake-ok.js | to port |
+| `B` | 1 | 2 | 0 | 0 | fake-partial.js | goes with OpenCode 1 |
+| `C` | 5 | 5 | 0 | 0 | fake-ok.js, ocb-fake | goes with OpenCode 1 |
+| `H` | 2 | 3 | 0 | 0 | fake-ok.js | goes with OpenCode 1 |
+| `RX` | 19 | 10 | 17 | 0 | fake-rx-mcp.js, fake-rx-task.js, fake-rx-sub.js, fake-rx-par.js, … | cold half goes with OpenCode 1; server half to port |
+| `EX` | 4 | 1 | 0 | 0 | fake-rx-slow.js | to port |
+| `SE` | 13 | 13 | 0 | 0 | fake-stderr.js, fake-silent.js, fake-stderr-ansi.js, fake-stderr-db.js, … | goes with OpenCode 1 |
+| `PS` | 8 | 0 | 13 | 1 | server@6095 | to port (its 2.x half runs) |
+| `ST` | 4 | 0 | 4 | 1 | server@6095 | to port (one check left, in `v5`) |
+| `CK` | 3 | 3 | 0 | 0 | fake-goes-silent.js | goes with OpenCode 1 |
+| `DB` | 4 | 4 | 0 | 0 | fake-drift.js, fake-drift-err.js | to port |
+| `FC` | 23 | 9 | 31 | 0 | server@3073, fake-ok.js, fake-attach-flaky.js, fake-lane-att.js, … | goes with OpenCode 1 |
+| `OD` | 2 | 3 | 0 | 0 | fake-ok.js | goes with OpenCode 1 |
+| `JB` | 2 | 0 | 5 | 0 | server@3681 | to port |
+| `JD` | 3 | 0 | 7 | 0 | server@3771 | to port |
+| `JC` | 6 | 7 | 0 | 0 | fake-talk-stall.js, fake-silent-stall.js, fake-ok.js | goes with OpenCode 1 |
+| `JE` | 1 | 2 | 0 | 0 | fake-je.js | goes with OpenCode 1 |
+| `JF` | 5 | 4 | 9 | 0 | fake-dup.js, fake-bare-steps.js, server@3965 | goes with OpenCode 1 |
+| `JG` | 2 | 0 | 5 | 0 | server@4044 | to port |
+| `JH` | 5 | 2 | 0 | 0 | fake-ok.js | goes with OpenCode 1 |
+| `KA` | 7 | 8 | 0 | 0 | fake-ka-long.js, fake-ka-hang.js, fake-ka-stderr.js, fake-ka-err.js | goes with OpenCode 1 |
+| `LT1` | 3 | 1 | 4 | 0 | server@4423, fake-lt-worker.js | goes with OpenCode 1 |
+| `LT2` | 3 | 1 | 8 | 0 | server@4423, fake-lt-stuck.js | goes with OpenCode 1 |
+| `LT3` | 1 | 2 | 10 | 0 | server@4423, fake-lt-stall.js | goes with OpenCode 1 |
+| `LT4` | 3 | 1 | 9 | 0 | server@4423, fake-lt-quick.js | goes with OpenCode 1 |
+| `LT5` | 1 | 1 | 1 | 0 | server@4423, fake-lt-quick.js | goes with OpenCode 1 |
+| `LT6` | 2 | 0 | 7 | 0 | server@4423 | to port |
+| `WT1` | 10 | 1 | 0 | 0 | fake-wt.js | to port |
+| `WT5` | 4 | 1 | 0 | 0 | fake-wt.js | to port |
+| `WT6` | 1 | 1 | 0 | 0 | fake-wt.js | to port |
+| `WT7` | 1 | 1 | 0 | 0 | fake-wt.js | to port |
+| `WT8` | 3 | 2 | 0 | 0 | fake-wt.js | to port |
+| `WT9` | 4 | 2 | 0 | 0 | fake-wt9.js | to port |
+| `WT10` | 4 | 3 | 0 | 0 | fake-wt10.js | to port |
+| `WT11` | 4 | 1 | 0 | 0 | fake-wt10.js | to port |
+| `WT18` | 2 | 1 | 0 | 0 | fake-wt10.js | to port |
+| `WT12` | 4 | 2 | 0 | 0 | fake-wt10.js | to port |
+| `WT13` | 5 | 2 | 0 | 0 | fake-wt13.js, fake-wt13b.js | to port |
+| `NF` | 82 | 2 | 0 | 0 | fake-plan.js | to port |
+| `PW` | 16 | 1 | 0 | 0 | fake-ok.js | to port |
+| `GP` | 24 | 2 | 0 | 0 | fake-ok.js | to port |
+| `TK` | 5 | 1 | 4 | 0 | server@5766, fake-sp-hang.js | to port |
+| `SP` | 13 | 3 | 26 | 0 | server@5766, fake-sp-hang.js | to port |
+| `RM` | 20 | 5 | 0 | 0 | fake-ok.js | to port |
+| `PA` | 27 | 15 | 50 | 0 | server@6095, fake-ok.js, fake-agents.js, fake-agents-slow.js, … | to port |
+| `HQ` | 15 | 1 | 40 | 0 | server@6095, fake-hq-attached.js | to port |
+| `DM` | 35 | 1 | 76 | 0 | server@6095, fake-hq-attached2.js | to port |
+| `RO` | 5 | 0 | 21 | 0 | server@6095 | to port |
+| `PM` | 21 | 0 | 68 | 0 | server@6095 | to port |
+| `SC` | 1 | 0 | 4 | 0 | server@6095 | to port |
+| `AT` | 1 | 0 | 9 | 0 | server@6095 | to port |
+| `LA` | 7 | 1 | 3 | 0 | server@6095, fake-ok.js | to port |
+| `RT` | 10 | 4 | 16 | 0 | server@6095, fake-rtc1.js, fake-rtc2.js | to port |
+| `CP` | 8 | 1 | 15 | 0 | server@6095, fake-cb-die.js | to port |
+| `SU` | 4 | 0 | 9 | 0 | server@6095 | to port |
+| `SR` | 3 | 0 | 4 | 0 | server@6095 | to port |
+| `VN` | 6 | 0 | 29 | 0 | server@6095 | to port |
+| `LT7` | 3 | 0 | 11 | 0 | server@6095 | goes with OpenCode 1 |
+| `CQ` | 4 | 0 | 11 | 0 | server@6095 | to port |
+| `EF` | 22 | 9 | 8 | 0 | server@6095, fake-ef.js | to port |
+| `CX` | 8 | 0 | 10 | 1 | server@6095 | to port (its 2.x half runs) |
+| `MC` | 13 | 4 | 1 | 0 | fake-models-v.js, fake-models-old.js, server@8161 | goes with OpenCode 1 |
+| `SL` | 16 | 0 | 34 | 0 | server@8605 | to port |
+| `RV` | 14 | 2 | 25 | 0 | server@8605, fake-slow-models.js, fake-slow-serve.js | to port |
+| `SV` | 5 | 9 | 1 | 0 | server@8866, fake-sv-serve.js, fake-sv-die.js, fake-sv-slow-exit.js | to port |
+| `ID` | 3 | 5 | 5 | 0 | server@8899, fake-sv-serve.js | to port |
+| `SB` | 8 | 5 | 0 | 0 | fake-sb-slow.js, fake-sb-hung.js, fake-sb-lanes.js | to port |
+| `OC` | 23 | 13 | 0 | 0 | fake-oc2.js, fake-redaction-lines.js, fake-oc2-cli.js, fake-delayed-identity.js | goes with OpenCode 1 |
+| `TW` | 46 | 0 | 4 | 21 | server@9623 | goes with OpenCode 1 (its 1.x half) |
+| `DS` | 11 | 0 | 5 | 0 | server@9806 | goes with OpenCode 1 |
+| `DT` | 3 | 1 | 4 | 0 | server@9912, fake-dt-attach.js | goes with OpenCode 1 |
+| `PV` | 6 | 1 | 0 | 0 | fake-pv-serve.js | to port |
+| `SA` | 2 | 3 | 0 | 0 | fake-own-serve.js | to port |
+| `MP` | 32 | 1 | 0 | 4 | fake-ok.js | to port |
+| `HR` | 9 | 3 | 0 | 0 | fake-ok.js | to port |
+
+---
+
 ## Batch 5 on the 2.x fake, and the fake's children list (2026-12-18)
 
 **Dated 2026-12-18.** `I` (its `/dev` turn), `JN`, `JX`, `L` (with `M`), `O` and `Q` now run on the 2.x fake. A triage run afterwards: 68 groups drive a 1.x fake (78 before), and none of the ported groups appears.
@@ -43,7 +204,7 @@ run on the 2.x fake or run no OpenCode at all (unit checks).
 
 Limits: a run is counted for the check after it, so a group that only sets up a fake for the
 next one can be named instead of it. `MP`'s single 1.x run is one such case. A fake written
-other than by `writeFake` is not counted, though AGENTS §5 says there is none.
+other than by `writeFake` is not counted. 15 in-process 1.x servers were such fakes (2026-12-18).
 
 The class is a proposal from each group's fakes and names, to confirm when the group is
 taken up. **Goes with the CLI** means it tests what only the CLI transport or OpenCode 1 does:
@@ -54,86 +215,8 @@ taken up. **Goes with the CLI** means it tests what only the CLI transport or Op
 - the 1.x identity and deprecation;
 - `opencode models --verbose`.
 
-| Group | Checks | 1.x runs | 2.x runs | 1.x fakes | Proposed |
-| --- | --- | --- | --- | --- | --- |
-| `A` | 6 | 2 | 0 | fake-ok.js | ported (A, D, E) |
-| `RE` | 34 | 3 | 0 | fake-ok.js | to port |
-| `B` | 1 | 2 | 0 | fake-partial.js | goes with the CLI |
-| `C` | 5 | 4 | 0 | fake-ok.js, ocb-fake | goes with the CLI |
-| `D` | 1 | 2 | 0 | fake-inflight.js | ported (A, D, E) |
-| `E` | 2 | 3 | 0 | fake-fat.js, fake-ok.js | ported (A, D, E) |
-| `H` | 2 | 3 | 0 | fake-ok.js | goes with the CLI |
-| `I` | 10 | 1 | 0 | fake-ok.js | ported (batch 5) |
-| `JN` | 9 | 3 | 0 | fake-ok.js | ported (batch 5) |
-| `JX` | 6 | 1 | 0 | fake-ok.js | ported (batch 5) |
-| `RX` | 19 | 10 | 0 | fake-rx-mcp.js, fake-rx-task.js, fake-rx-sub.js, fake-rx-par.js, … | to port |
-| `EX` | 4 | 1 | 0 | fake-rx-slow.js | to port |
-| `UP` | 4 | 4 | 0 | fake-code.js | to port |
-| `L` | 1 | 2 | 0 | fake-ok.js | ported (batch 5) |
-| `O` | 2 | 1 | 0 | fake-inflight.js | ported (batch 5) |
-| `Q` | 2 | 1 | 0 | fake-inflight.js | ported (batch 5) |
-| `Z` | 8 | 1 | 0 | fake-models.js | to port |
-| `AA` | 8 | 2 | 0 | fake-ok.js | to port |
-| `CD` | 1 | 2 | 0 | fake-zero.js | to port |
-| `SE` | 13 | 13 | 0 | fake-stderr.js, fake-silent.js, fake-stderr-ansi.js, fake-stderr-db.js, … | goes with the CLI |
-| `OT` | 8 | 7 | 0 | fake-ok.js | to port |
-| `CE` | 6 | 4 | 0 | fake-ok.js | to port |
-| `CF` | 7 | 1 | 0 | fake-ok.js | to port |
-| `ST` | 3 | 1 | 0 | fake-inflight.js | to port |
-| `CK` | 3 | 3 | 0 | fake-goes-silent.js | goes with the CLI |
-| `DB` | 4 | 4 | 0 | fake-drift.js, fake-drift-err.js | to port |
-| `EA` | 4 | 3 | 0 | fake-stall.js | to port |
-| `FC` | 23 | 9 | 0 | fake-ok.js, fake-attach-flaky.js, fake-lane-att.js | goes with the CLI |
-| `OD` | 2 | 2 | 0 | fake-ok.js | goes with the CLI |
-| `GD` | 4 | 2 | 0 | fake-ok.js | to port |
-| `JC` | 6 | 8 | 0 | fake-talk-stall.js, fake-silent-stall.js, fake-ok.js | goes with the CLI |
-| `JE` | 1 | 2 | 0 | fake-je.js | goes with the CLI |
-| `JF` | 5 | 4 | 0 | fake-dup.js, fake-bare-steps.js | goes with the CLI |
-| `JH` | 5 | 2 | 0 | fake-ok.js | goes with the CLI |
-| `KA` | 7 | 8 | 0 | fake-ka-long.js, fake-ka-hang.js, fake-ka-stderr.js, fake-ka-err.js | goes with the CLI |
-| `LT1` | 3 | 1 | 0 | fake-lt-worker.js | goes with the CLI |
-| `LT2` | 3 | 1 | 0 | fake-lt-stuck.js | goes with the CLI |
-| `LT3` | 1 | 2 | 0 | fake-lt-stall.js | goes with the CLI |
-| `LT4` | 3 | 1 | 0 | fake-lt-quick.js | goes with the CLI |
-| `LT5` | 1 | 1 | 0 | fake-lt-quick.js | goes with the CLI |
-| `WT1` | 10 | 1 | 0 | fake-wt.js | to port |
-| `WT5` | 4 | 1 | 0 | fake-wt.js | to port |
-| `WT6` | 1 | 1 | 0 | fake-wt.js | to port |
-| `WT7` | 1 | 1 | 0 | fake-wt.js | to port |
-| `WT8` | 3 | 2 | 0 | fake-wt.js | to port |
-| `WT9` | 4 | 2 | 0 | fake-wt9.js | to port |
-| `WT10` | 4 | 3 | 0 | fake-wt10.js | to port |
-| `WT11` | 4 | 1 | 0 | fake-wt10.js | to port |
-| `WT18` | 2 | 1 | 0 | fake-wt10.js | to port |
-| `WT12` | 4 | 2 | 0 | fake-wt10.js | to port |
-| `WT13` | 5 | 2 | 0 | fake-wt13.js, fake-wt13b.js | to port |
-| `FU3` | 4 | 2 | 0 | fake-inflight.js | to port |
-| `FV` | 3 | 1 | 0 | fake-ok.js | to port |
-| `VG` | 5 | 2 | 0 | fake-ok.js | to port |
-| `NF` | 82 | 2 | 0 | fake-plan.js | to port |
-| `PW` | 16 | 1 | 0 | fake-ok.js | to port |
-| `GP` | 24 | 2 | 0 | fake-ok.js | to port |
-| `TK` | 5 | 1 | 0 | fake-sp-hang.js | to port |
-| `SP` | 13 | 3 | 0 | fake-sp-hang.js | to port |
-| `RM` | 20 | 5 | 0 | fake-ok.js | to port |
-| `PA` | 27 | 15 | 0 | fake-ok.js, fake-agents.js, fake-agents-slow.js, fake-agents-fail.js | to port |
-| `HQ` | 15 | 1 | 0 | fake-hq-attached.js | to port |
-| `DM` | 35 | 1 | 0 | fake-hq-attached2.js | to port |
-| `LA` | 7 | 1 | 0 | fake-ok.js | to port |
-| `RT` | 10 | 4 | 0 | fake-rtc1.js, fake-rtc2.js | to port |
-| `CP` | 8 | 1 | 0 | fake-cb-die.js | to port |
-| `EF` | 22 | 9 | 0 | fake-ef.js | to port |
-| `MC` | 13 | 4 | 0 | fake-models-v.js, fake-models-old.js | goes with the CLI |
-| `RV` | 14 | 2 | 0 | fake-slow-models.js, fake-slow-serve.js | to port |
-| `SV` | 5 | 9 | 0 | fake-sv-serve.js, fake-sv-die.js, fake-sv-slow-exit.js | to port |
-| `ID` | 3 | 5 | 0 | fake-sv-serve.js | to port |
-| `SB` | 8 | 5 | 0 | fake-sb-slow.js, fake-sb-hung.js, fake-sb-lanes.js | to port |
-| `OC` | 23 | 13 | 0 | fake-oc2.js, fake-redaction-lines.js, fake-oc2-cli.js, fake-delayed-identity.js | goes with the CLI |
-| `DT` | 3 | 1 | 0 | fake-dt-attach.js | goes with the CLI |
-| `PV` | 6 | 1 | 0 | fake-pv-serve.js | to port |
-| `SA` | 2 | 3 | 0 | fake-own-serve.js | to port |
-| `MP` | 32 | 1 | 4 | fake-ok.js | to port |
-| `HR` | 9 | 3 | 0 | fake-ok.js | to port |
+Superseded: the table in "Batch 6 on the 2.x fake, and the 1.x servers the triage missed"
+(2026-12-18) also counts the suite's own 1.x servers, and replaces this one.
 
 ---
 
