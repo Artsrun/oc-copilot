@@ -21,9 +21,10 @@ groups move from the 1.x CLI fakes (`transport: "cli"`, `writeFake`) to the 2.x 
 CLI transport, 1.x routes and the `opencode2`/`transport` settings go. New code targets
 2.x; never delete a 1.x path while a check still drives it. Ported: `S`, `GA` (end to
 end), `JA`, `J`, `T`, `U`, `X`, `CA`, `CB`, `CC`, `LN`, `CX`, `AP`, `SG`, `BK`, `AL`,
-`SN`, `PL`, `CL`, `LB`, `FK` (its turn), `IL`, `A`, `D`, `E`. What still drives a 1.x fake is
+`SN`, `PL`, `CL`, `LB`, `FK` (its turn), `IL`, `A`, `D`, `E`, `I` (its `/dev` turn), `JN`, `JX`, `L` (with `M`), `O`, `Q`. What still drives a 1.x fake is
 measured, not estimated: `OCB_TRIAGE_LOG=<file>` on the suite, then `scripts/triage-ports.js
-<file>` (REFS, OpenCode 1 removal: 78 groups at 0.0.253, each with a proposed class). `JH` is not
+<file>` (REFS, OpenCode 1 removal: 78 groups at 0.0.253, 68 after batch 5, each with a proposed class). The 2.x fake lists a
+parent's children only with `parentID`, as 2.5.1 does (measured 2026-12-18): it listed every session before. `JH` is not
 ported: `debugLog` gates only the CLI runner's delta lines, so it goes with the CLI.
 A ported group asserts what crossed 2.x's boundary, and a mutant per group turned it red
 before its green was trusted.
