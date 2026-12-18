@@ -21,9 +21,11 @@ groups move from the 1.x CLI fakes (`transport: "cli"`, `writeFake`) to the 2.x 
 CLI transport, 1.x routes and the `opencode2`/`transport` settings go. New code targets
 2.x; never delete a 1.x path while a check still drives it. Ported: `S`, `GA` (end to
 end), `JA`, `J`, `T`, `U`, `X`, `CA`, `CB`, `CC`, `LN`, `CX`, `AP`, `SG`, `BK`, `AL`,
-`SN`, `PL`, `CL`, `LB`, `FK` (its turn), `IL`, `A`, `D`, `E`, `I` (its `/dev` turn), `JN`, `JX`, `L` (with `M`), `O`, `Q`. What still drives a 1.x fake is
+`SN`, `PL`, `CL`, `LB`, `FK` (its turn), `IL`, `A`, `D`, `E`, `I` (its `/dev` turn), `JN`, `JX`, `L` (with `M`), `O`, `Q`, `Z` (its tier 1), `AA`, `CD`, `CE`, `CF`,
+`ST` (its wall-clock turn, with `CJ`), `OT`, `EA`, `GD`, `FU3`, `FV`, `VG`. What still drives a 1.x fake is
 measured, not estimated: `OCB_TRIAGE_LOG=<file>` on the suite, then `scripts/triage-ports.js
-<file>` (REFS, OpenCode 1 removal: 78 groups at 0.0.253, 68 after batch 5, each with a proposed class). The 2.x fake lists a
+<file>` (REFS, batch 6: 86 groups once the suite's own 1.x servers were counted, 75 after it, each with a
+proposed class). Those servers are 1.x fakes too: `v5` alone holds 22 groups, so the rest goes by server block. The 2.x fake lists a
 parent's children only with `parentID`, as 2.5.1 does (measured 2026-12-18): it listed every session before. `JH` is not
 ported: `debugLog` gates only the CLI runner's delta lines, so it goes with the CLI.
 A ported group asserts what crossed 2.x's boundary, and a mutant per group turned it red
@@ -235,7 +237,7 @@ A probe measures one thing on this machine and prints it. Paste its output.
 | `scripts/probe-provider-errors.js` | A provider error on OpenCode 2's event stream, raw HTTP against a real 2.x and the scripted model: a 429 `insufficient_quota` (one model call, no retry frame, `session.execution.failed` with `provider.quota` and `retryAfterMs`, printed raw), and the control, a 429 rate limit once (a `session.retry.scheduled` frame, then success). |
 | `scripts/probe-copilot-cli.js` | Route T through the Copilot CLI (the harness's runtime), on the owner's machine: `copilot -p` with the bridge's server added for one session (`--additional-mcp-config`, as `opencode-probe`), OpenCode on the scripted model. The `opencode_*` tools listed (no `opencode_dev` without `--dev`), `opencode_ask` called with `folder` and answered, a write through it absent, a long run collected with `opencode_wait`, `opencode_dev` writing; the client's first method and protocol from the server log. A row whose tool the model never called is `INCONCLUSIVE`. `--dry-run` prints the config and commands. |
 | `scripts/probe-ahp.js` | Route H: the third-party `opencode-ahp` plugin (an AHP listener inside `opencode serve`; `npm install` it into a temp prefix and read it first) against a real 2.x, a raw AHP 1.0.0 client: listener after a location boot, `initialize`, `createSession`, the agent picker; plan writes (shell, write, through `explore`: absent ×3 on the bridge's server, recorded on a stock one) and the build control (`CREATED`); Stop, and the next turn. Stock server, the bridge's, and the bridge's with the plugin in `OPENCODE_CONFIG_CONTENT` (nothing in the workspace). |
-| `scripts/triage-ports.js` | Not a probe of OpenCode: which suite groups still drive a 1.x fake. Reads a suite run's `OCB_TRIAGE_LOG` (every `writeFake` run, and when each check was added) and prints a table per group: checks, 1.x runs, 2.x runs, the 1.x fakes. |
+| `scripts/triage-ports.js` | Not a probe of OpenCode: which suite groups still drive a 1.x fake. Reads a suite run's `OCB_TRIAGE_LOG` (every `writeFake` run; every request to one of the suite's own servers on a 1.x path, named by the line that made it; and when each check was added) and prints a table per group: checks, 1.x runs, 1.x server requests, 2.x runs, the 1.x fakes. A fake of another program (`NOT_OPENCODE`: `UP`'s `code`) is left out. |
 | `scripts/record-wire-fixtures.js` | Records a real 1.x and 2.x server's frames per scripted turn into `scripts/fixtures/wire-v*.json`, the `TW` fakes' input. |
 | `scripts/probe-model.js` | The scripted OpenAI-compatible model both use (`[[probe:<action>]]`): every tool attempt certain, no provider, no cost. |
 
@@ -296,6 +298,8 @@ pick the next free one.
   each posted prompt's session and text, `oc2Created()` the sessions made. A custom stream
   is `oc2Script(name, { paceMs, hold, events })` and `[[script:name]]` in the prompt:
   reasoning, tool and text events become 2.x frames inside the recorded text turn.
+- **A server the suite starts in-process that answers 1.x's routes is a 1.x fake** (`v5`, the
+  `J*` servers): `OCB_TRIAGE_LOG` counts its requests. A new check goes on the 2.x fake instead.
 
 ---
 

@@ -23,6 +23,7 @@
 //      a scripted event `{retry: {attempt, message}}` is 2.2.0+'s provider backoff frame
 //      a prompt's `[[edits:a.js,b.js]]` names the files its turn "changed": a staged
 //                        revert (/undo, 0.0.251) at or before it lists them, as 2.4.3 does
+//      `models`          the catalog's ids, as 2.5.1's `opencode models` prints them
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -40,9 +41,19 @@ module.exports = (argv) => {
         process.stdout.write(`opencode v${VERSION}\n`);
         process.exit(0);
     }
+    // `models` as 2.5.1 answers it (measured 2026-12-18): ids, one per line, exit 0; it has
+    // no `--verbose` (exit 1, "Unrecognized flag"), so the bridge falls back to the plain list.
+    if (a[0] === "models") {
+        if (a.includes("--verbose")) {
+            process.stderr.write("\nERROR\n  Unrecognized flag: --verbose in command opencode models\n");
+            process.exit(1);
+        }
+        process.stdout.write("probe/scripted\n" + (process.env.FAKE_OC2_AGENT_MODEL === "probe/other" ? "probe/other\n" : ""));
+        process.exit(0);
+    }
     const portAt = a.indexOf("--port");
     if (!a.includes("serve") || portAt < 0) {
-        process.stderr.write("fake-opencode2: only --version and serve\n");
+        process.stderr.write("fake-opencode2: only --version, models and serve\n");
         process.exit(2);
     }
     const port = Number(a[portAt + 1]);
