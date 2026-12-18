@@ -900,17 +900,19 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     );
 
     // /dev must reach the editing agent (no --agent plan), the same as `dev:`.
+    // On OpenCode 2 (0.0.254): the agent is a session request of its own, before the prompt.
     memento.clear();
     const i4 = stream();
-    await global.__handler({ prompt: "add a test", command: "dev" }, {}, i4.response, i4.token);
-    const argvDev = lastArgv("fake-ok.js");
-    add("I /dev command uses the editing agent", !argvDev.includes("plan") && argvDev.includes("add a test"));
-    // v176: the editing agent must be NAMED. With no --agent, `opencode run
-    // --session` kept the session's last agent, so /dev after plan stayed plan.
-    add(
-        "I /dev names the editing agent explicitly",
-        argvDev[argvDev.indexOf("--agent") + 1] === "build" && argvDev.indexOf("--agent") >= 0
-    );
+    const i4Reqs = await oc2Use(async () => {
+        await global.__handler({ prompt: "add a test", command: "dev" }, {}, i4.response, i4.token);
+        return oc2Reqs();
+    });
+    const i4Prompt = i4Reqs.findIndex((r) => r.method === "POST" && /\/prompt$/.test(r.path ?? ""));
+    const i4Agents = i4Reqs.slice(0, Math.max(i4Prompt, 0)).filter((r) => /\/agent$/.test(r.path ?? "")).map((r) => r.body?.agent);
+    add(`I /dev command uses the editing agent (${i4Agents.join(",") || "no agent set"})`, i4Prompt >= 0 && String(i4Reqs[i4Prompt].body?.text ?? "").includes("add a test") && !i4Agents.includes("plan"));
+    // v176: the editing agent must be NAMED. With no agent set, a session kept its last agent,
+    // so /dev after plan stayed plan.
+    add("I /dev names the editing agent explicitly", i4Agents.at(-1) === "build");
 
     // A typed /new (unregistered host, or muscle memory) must still work.
     memento.clear();
@@ -986,15 +988,15 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
             { id: "vscode.untitled", value: { fsPath: "Untitled-1", scheme: "untitled" } },
             { id: "copilot.instructions", value: "<instructions>house rules</instructions>" }
         ];
-        const jnSaved = { exe: settings.executable, t: settings.transport };
-        settings.executable = happy;
-        settings.transport = "cli";
+        // On OpenCode 2 (0.0.254): what OpenCode got is the posted prompt; the answer is A's.
         memento.clear();
         const jnLog = logLines.length;
         const jn = stream();
-        await global.__handler({ prompt: "explain these for jn", references: jnRefs }, {}, jn.response, jn.token);
+        const jnSent = await oc2Use(async () => {
+            await global.__handler({ prompt: "explain these for jn [[script:a-happy]]", references: jnRefs }, {}, jn.response, jn.token);
+            return oc2Prompts().at(-1)?.text ?? "";
+        });
         const jnChat = jn.chatMarkdown.join("");
-        const jnSent = lastArgv("fake-ok.js").slice(-1)[0] || "";
         const jnLine = logLines.slice(jnLog).find((l) => /references \(7\)/.test(l)) || "";
         add(
             `JN every reference is logged: kept, or dropped and why (${jnLine.slice(jnLine.indexOf("references"), jnLine.indexOf("references") + 90)}…)`,
@@ -1010,16 +1012,16 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
         add("JN …and that VS Code's current-file chip is not sent", /current-file chip is not sent: attach the file with `#file`/.test(jnChat));
         // 0.0.224: Copilot adds its customizations index to every turn (live, 2026-10-20).
         const jnc = stream();
-        await global.__handler({ prompt: "explain the cart for jn customizations", references: [{ id: "vscode.customizations.index", value: "<customizations>…</customizations>" }] }, {}, jnc.response, jnc.token);
+        await oc2Use(() => global.__handler({ prompt: "explain the cart for jn customizations", references: [{ id: "vscode.customizations.index", value: "<customizations>…</customizations>" }] }, {}, jnc.response, jnc.token));
         add("JN Copilot's customizations index is the host's, not a text attachment the user sent", !/Not sent to OpenCode/.test(jnc.chatMarkdown.join("")));
         add(
             `JN a file outside the folder goes by path, and a read-only turn says it cannot open it (/dev can)${jnSent.includes(jnOutside) ? "" : " [path not sent]"}`,
             jnSent.includes(jnOutside) && jnChat.includes("`" + jnOutside + "` is outside this folder: a read-only turn cannot open it (`/dev` can).")
         );
-        add("JN …said before the answer", jnChat.indexOf("Not sent to OpenCode") < jnChat.indexOf("stale cookie") || !/stale cookie/.test(jnChat));
+        add("JN …said before the answer", jnChat.includes("stale cookie") && jnChat.indexOf("Not sent to OpenCode") < jnChat.indexOf("stale cookie"));
         memento.clear();
         const jn2 = stream();
-        await global.__handler({ prompt: "fix these for jn", command: "dev", references: jnRefs }, {}, jn2.response, jn2.token);
+        await oc2Use(() => global.__handler({ prompt: "fix these for jn", command: "dev", references: jnRefs }, {}, jn2.response, jn2.token));
         const jn2Chat = jn2.chatMarkdown.join("");
         add("JN a /dev turn names what was not sent, but not the outside file (it can open it), and the chip line was said once", /Not sent to OpenCode: an image/.test(jn2Chat) && !/outside this folder/.test(jn2Chat) && !/current-file chip/.test(jn2Chat));
         // JX (0.0.217): dirty buffers, line-range excerpts, open untitled editors, and #problems diagnostics are folded into bounded context sections and scrubbed by the leak gate.
@@ -1039,7 +1041,7 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
         memento.clear();
         const jxLog = logLines.length;
         const jx = stream();
-        await global.__handler(
+        const jxSent = await oc2Use(async () => { await global.__handler(
             {
                 prompt: "explain dirty, range, untitled and problems",
                 references: [
@@ -1065,8 +1067,7 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
             {},
             jx.response,
             jx.token
-        );
-        const jxSent = lastArgv("fake-ok.js").slice(-1)[0] || "";
+        ); return oc2Prompts().at(-1)?.text ?? ""; });
         const jxChat = jx.chatMarkdown.join("");
         const jxLine = logLines.slice(jxLog).find((l) => /references \(4\)/.test(l)) || "";
         add(
@@ -1109,7 +1110,6 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
         add("JX closed-file ranges retain their path without synchronous disk reads", attachmentReads === 0 && closedRange.preamble.includes(`${attached}:2-3`));
         fs.writeFileSync(attached, "export const login = () => {};\n");
         fs.rmSync(jnDir, { recursive: true, force: true });
-        Object.assign(settings, { executable: jnSaved.exe, transport: jnSaved.t });
     }
 
     // RX (0.0.219): read-only is judged on the EFFECTIVE rules. OpenCode merges a
@@ -1386,19 +1386,21 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     );
 
     // L: two turns, and nothing lands on disk.
+    // On OpenCode 2 (0.0.254), with M's /session in the same server: one session, two prompts.
     memento.clear();
     const l1 = stream();
-    await global.__handler({ prompt: "first question" }, {}, l1.response, l1.token);
     const l2 = stream();
-    await global.__handler({ prompt: "second question" }, {}, l2.response, l2.token);
+    const m = stream();
+    const lSent = await oc2Use(async () => {
+        await global.__handler({ prompt: "first question" }, {}, l1.response, l1.token);
+        await global.__handler({ prompt: "second question" }, {}, l2.response, l2.token);
+        await global.__handler({ prompt: "", command: "session" }, {}, m.response, m.token);
+        return oc2Prompts();
+    });
+    add(`L two turns go to one OpenCode 2 session (${lSent.length} prompts)`, lSent.length === 2 && lSent[0].session === lSent[1].session && /Hello from the scripted model/.test(l2.chatMarkdown.join("")));
     add("L two turns write nothing into the workspace", !fs.existsSync(path.join(work, "sessions")));
 
     // M: cumulative session totals.
-    const totalsChat = (() => {
-        const st = stream();
-        return global.__handler({ prompt: "", command: "session" }, {}, st.response, st.token).then(() => st);
-    });
-    const m = await totalsChat();
     add("M /session reports cumulative totals", /2 turn\(s\)/.test(m.chatMarkdown.join("")) && /tokens/.test(m.chatMarkdown.join("")));
 
     // O: Stop. VS Code drops every chunk a participant sends after Stop
@@ -1406,28 +1408,37 @@ const suiteWatchdog = require(path.join(__dirname, "fixtures", "suite-watchdog.j
     // here and this stub kept it, so "O cancellation is reported" passed while
     // the line never showed. What is real: nothing is sent after Stop, and the
     // result says cancelled — that is what drives the Continue chip.
-    settings.executable = inflight;
+    // On OpenCode 2 (0.0.254): Stop once the prompt is in, and Stop reaches OpenCode.
     settings.timeoutMs = 30000;
     memento.clear();
+    oc2Script("o-hold", { hold: true, events: [{ tool: "bash", input: { command: "make" }, output: "" }] });
     const o = stream();
-    const oRun = global.__handler({ prompt: "long job" }, {}, o.response, o.token);
-    setTimeout(() => o.token.cancel(), 700);
-    const oRes = await oRun;
+    const oSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const { oRes, oStops, oAll } = await oc2Use(async () => {
+        const run = global.__handler({ prompt: "long job [[script:o-hold]]" }, {}, o.response, o.token);
+        for (let t = 0; t < 100 && !oc2Prompts().length; t += 1) await oSleep(50);
+        await oSleep(200);
+        o.token.cancel();
+        const res = await run;
+        await oSleep(300);
+        // The interrupt for the session the prompt ran in, not a child's.
+        const ran = oc2Prompts().at(-1)?.session;
+        return { oRes: res, oStops: oc2Reqs().filter((r) => r.method === "POST" && r.path === `/api/session/${ran}/interrupt`).length, oAll: oc2Reqs().filter((r) => /\/interrupt$/.test(r.path ?? "")).map((r) => r.path.split("/")[3]).join(",") };
+    });
     const chatO = o.chatMarkdown.join("");
-    add("O nothing is sent after Stop, and the result says cancelled", !/Stopped after|returned no output/.test(plain(chatO)) && oRes.metadata.cancelled === true);
+    add(`O nothing is sent after Stop, the result says cancelled, and OpenCode's run is stopped (${oStops} on its session; all: ${oAll})`, !/Stopped after|returned no output/.test(plain(chatO)) && oRes.metadata.cancelled === true && oStops >= 1);
     add("O cancellation is not called a timeout", !/timed out \(partial\)/.test(chatO) && !oRes.metadata.timedOut);
-    settings.executable = happy;
     settings.timeoutMs = 30000;
 
     // P: follow-up chips were removed in the cleanup; there is no provider.
 
     // Q: retry affordance on a dead end.
-    settings.executable = inflight;
+    // On OpenCode 2 (0.0.254): a run still in a tool at the cap.
     settings.timeoutMs = 1200;
     settings.fallbackModels = [];
     memento.clear();
     const q = stream();
-    await global.__handler({ prompt: "will time out" }, {}, q.response, q.token);
+    await oc2Use(() => global.__handler({ prompt: "will time out [[script:o-hold]]" }, {}, q.response, q.token));
     // v180: Retry moved to a follow-up chip (one action, one channel — FU).
     add("Q timeout offers no retry BUTTON", !q.buttons.some((b) => b.command === "opencodeCopilotBridge.retryLast"));
     add("Q timeout offers the debug log", q.buttons.some((b) => b.command === "opencodeCopilotBridge.showLog"));

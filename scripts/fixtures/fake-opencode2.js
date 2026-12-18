@@ -225,12 +225,16 @@ module.exports = (argv) => {
             if (p === "/session" && req.method === "POST") {
                 n += 1;
                 const id = `ses_fakeTwo${String(n).padStart(4, "0")}AbCdEfGhIjKl`;
-                sessions.set(id, { id, time: { created: Date.now(), updated: Date.now() }, permissions: json?.permissions ?? [], metadata: json?.metadata ?? {} });
+                sessions.set(id, { id, ...(typeof json?.parentID === "string" ? { parentID: json.parentID } : {}), time: { created: Date.now(), updated: Date.now() }, permissions: json?.permissions ?? [], metadata: json?.metadata ?? {} });
                 return send(200, { data: sessions.get(id) });
             }
             if (p === "/session" && req.method === "GET") {
                 const hide = ARCHIVES && u.searchParams.get("archived") === "false";
-                return send(200, { data: [...sessions.values()].filter((x) => !hide || !x.time.archived), cursor: {} });
+                // A real 2.x lists only a parent's children with `parentID` (2.5.1, measured
+                // 2026-12-18); this fake listed every session, so Stop's child abort also hit the
+                // parent and every other session in the record.
+                const parent = u.searchParams.get("parentID");
+                return send(200, { data: [...sessions.values()].filter((x) => (!hide || !x.time.archived) && (!parent || x.parentID === parent)), cursor: {} });
             }
             const one = p.match(/^\/session\/([^/]+)(\/.*)?$/);
             if (!one) return send(404, { _tag: "NotFound" });

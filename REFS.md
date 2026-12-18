@@ -5,6 +5,34 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## Batch 5 on the 2.x fake, and the fake's children list (2026-12-18)
+
+**Dated 2026-12-18.** `I` (its `/dev` turn), `JN`, `JX`, `L` (with `M`), `O` and `Q` now run on the 2.x fake. A triage run afterwards: 68 groups drive a 1.x fake (78 before), and none of the ported groups appears.
+
+Each group has a mutant that turned it red:
+
+| Mutant | Red |
+| --- | --- |
+| `/dev` runs as plan | `I` 2 |
+| the context block left out of the prompt | `JN` 1, `JX` 1 |
+| every 2.x run opens a new session | `L` 1 |
+| Stop sends no interrupt | `O` 1 |
+| a timeout gets no debug-log button | `Q` 1 |
+
+The `O` mutant first stayed green. The fake's `GET /api/session` ignored `parentID`, so Stop's
+child abort (`abortChildren`, which lists children by `parentID`) interrupted the parent, and
+every other session in the record, by itself. **A real 2.5.1 filters.** With sessions a, b, and
+a child of a, `parentID=a` lists the child only and `parentID=b` lists none (raw HTTP,
+2026-12-18). So the extension never interrupts another chat's run on Stop. The fake now filters
+the same way, `O` asserts the interrupt for the session its prompt ran in, and the mutant turns
+it red.
+
+The `I`, `L` and `O` mutants made the suite abort at `UR` before it printed anything. Their
+rows were read from a scratch copy of the suite that stops after `Q`; that copy was not
+committed.
+
+---
+
 ## OpenCode 1 removal: which groups still drive a 1.x fake (2026-12-16)
 
 **Dated 2026-12-16.** The suite at 0.0.253 (plus this PR's A, D and E), run with
@@ -28,22 +56,22 @@ taken up. **Goes with the CLI** means it tests what only the CLI transport or Op
 
 | Group | Checks | 1.x runs | 2.x runs | 1.x fakes | Proposed |
 | --- | --- | --- | --- | --- | --- |
-| `A` | 6 | 2 | 0 | fake-ok.js | ported (this PR) |
+| `A` | 6 | 2 | 0 | fake-ok.js | ported (A, D, E) |
 | `RE` | 34 | 3 | 0 | fake-ok.js | to port |
 | `B` | 1 | 2 | 0 | fake-partial.js | goes with the CLI |
 | `C` | 5 | 4 | 0 | fake-ok.js, ocb-fake | goes with the CLI |
-| `D` | 1 | 2 | 0 | fake-inflight.js | ported (this PR) |
-| `E` | 2 | 3 | 0 | fake-fat.js, fake-ok.js | ported (this PR) |
+| `D` | 1 | 2 | 0 | fake-inflight.js | ported (A, D, E) |
+| `E` | 2 | 3 | 0 | fake-fat.js, fake-ok.js | ported (A, D, E) |
 | `H` | 2 | 3 | 0 | fake-ok.js | goes with the CLI |
-| `I` | 10 | 1 | 0 | fake-ok.js | to port |
-| `JN` | 9 | 3 | 0 | fake-ok.js | to port |
-| `JX` | 6 | 1 | 0 | fake-ok.js | to port |
+| `I` | 10 | 1 | 0 | fake-ok.js | ported (batch 5) |
+| `JN` | 9 | 3 | 0 | fake-ok.js | ported (batch 5) |
+| `JX` | 6 | 1 | 0 | fake-ok.js | ported (batch 5) |
 | `RX` | 19 | 10 | 0 | fake-rx-mcp.js, fake-rx-task.js, fake-rx-sub.js, fake-rx-par.js, … | to port |
 | `EX` | 4 | 1 | 0 | fake-rx-slow.js | to port |
 | `UP` | 4 | 4 | 0 | fake-code.js | to port |
-| `L` | 1 | 2 | 0 | fake-ok.js | to port |
-| `O` | 2 | 1 | 0 | fake-inflight.js | to port |
-| `Q` | 2 | 1 | 0 | fake-inflight.js | to port |
+| `L` | 1 | 2 | 0 | fake-ok.js | ported (batch 5) |
+| `O` | 2 | 1 | 0 | fake-inflight.js | ported (batch 5) |
+| `Q` | 2 | 1 | 0 | fake-inflight.js | ported (batch 5) |
 | `Z` | 8 | 1 | 0 | fake-models.js | to port |
 | `AA` | 8 | 2 | 0 | fake-ok.js | to port |
 | `CD` | 1 | 2 | 0 | fake-zero.js | to port |
