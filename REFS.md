@@ -5,6 +5,27 @@ actually measured, so nobody re-derives it.
 
 ---
 
+## probe-mcp red on every version for two nights: a tool list the probe named (2026-12-18)
+
+**Dated 2026-12-18.** Every `probe-mcp.js` cell (1.19.5, 1.19.6, 2.3.0, 2.3.2, 2.4.3, 2.5.1)
+failed in the nightly runs of 2026-12-17 and 2026-12-18. Two rows each:
+- `legacy initialize … lists the read-only tools: ask,btw,wait,cancel (expected ask,wait,cancel)`;
+- `… with --dev: ask,dev,btw,undo,redo,wait,cancel (expected ask,dev,wait,cancel)`.
+
+0.0.253 added `opencode_btw`, `opencode_undo` and `opencode_redo`. The suite (`MP`, `MX`) was
+updated, and the probe's expected lists were not. The probe was not run before the PR: the
+extension was right and the probe was stale.
+
+Fixed with the new lists, and with rows for the new tools on the real binary:
+- 2.5.1: `ALL 23 ROWS AS EXPECTED`. `opencode_btw` answered and said "not added". An
+  `opencode_dev` write was removed by `opencode_undo` (`absent`) and restored by
+  `opencode_redo` (`CREATED`).
+- 1.19.5: `ALL 23 ROWS AS EXPECTED`, each new tool refused with "needs OpenCode 2".
+
+AGENTS §4 now says that a change to the server's tool list runs this probe first.
+
+---
+
 ## OpenCode 1 removal: which groups still drive a 1.x fake (2026-12-16)
 
 **Dated 2026-12-16.** The suite at 0.0.253 (plus this PR's A, D and E), run with

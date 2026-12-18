@@ -85,7 +85,8 @@ const server = path.join(__dirname, "..", "out", "oc-mcp-server.js");
     // --- a server as the config snippet starts it: read-only tools only ---
     const args = ["--settings", settingsFile, "--log", logFile, "--wait-ms", "60000"];
     const a = startMcp(server, args, { env, cwd: project });
-    await row("legacy initialize answers 2025-11-25 and lists the read-only tools", "ask,wait,cancel", async () => {
+    // btw is read-only, so it is listed without --dev too (0.0.253); undo and redo are not.
+    await row("legacy initialize answers 2025-11-25 and lists the read-only tools", "ask,btw,wait,cancel", async () => {
         const init = await a.initialize();
         const list = await a.request("tools/list");
         const names = (list.result?.tools ?? []).map((t) => t.name.replace("opencode_", "")).join(",");
@@ -151,7 +152,7 @@ const server = path.join(__dirname, "..", "out", "oc-mcp-server.js");
 
     // --- the same server with --dev, 2026-07-28 framing, and a short wait ---
     const b = startMcp(server, [...args.slice(0, 4), "--wait-ms", "1500", "--dev"], { env, cwd: project, mode: "modern" });
-    await row("2026-07-28 server/discover and tools/list, with --dev", "ask,dev,wait,cancel", async () => {
+    await row("2026-07-28 server/discover and tools/list, with --dev", "ask,dev,btw,undo,redo,wait,cancel", async () => {
         const found = await b.request("server/discover");
         const list = await b.request("tools/list");
         const names = (list.result?.tools ?? []).map((t) => t.name.replace("opencode_", "")).join(",");
@@ -163,6 +164,33 @@ const server = path.join(__dirname, "..", "out", "oc-mcp-server.js");
         const r = await b.call("opencode_dev", { prompt: `[[probe:bash:${echoTo(f)}]] go`, folder: project });
         const first = r.facts.status === "running" ? await b.call("opencode_wait", { jobId: r.facts.jobId, seconds: 60 }) : r;
         return [wrote(f), about(first)];
+    });
+    // btw, undo, redo (0.0.253) against the real binary: OpenCode 2's generate and staged revert,
+    // through the tools. OpenCode 1 has neither route: each is refused, nothing sent.
+    const two = Number(version.match(/(\d+)\.\d+\.\d+/)?.[1]) >= 2;
+    const needsTwo = (r) => (r.isError && /needs OpenCode 2/.test(r.text) ? "needs OpenCode 2" : `not refused: ${r.text.slice(0, 80)}`);
+    let devSession;
+    const devFile = target(9);
+    await row("dev · a write that undo will take out", "CREATED", async () => {
+        const r = await b.call("opencode_dev", { prompt: `[[probe:write:${devFile.replace(/\\/g, "/")}]] go`, folder: project });
+        const done = r.facts.status === "running" ? await b.call("opencode_wait", { jobId: r.facts.jobId, seconds: 60 }) : r;
+        devSession = done.facts.sessionId;
+        return [wrote(devFile), `${about(done)} session=${devSession}`];
+    });
+    await row("btw · answers from that session and adds nothing", two ? "answered" : "needs OpenCode 2", async () => {
+        const r = await b.call("opencode_btw", { question: "[[probe:text]] which file did you write?", sessionId: devSession, folder: project });
+        if (!two) {
+            return [needsTwo(r), ""];
+        }
+        return [!r.isError && /Side answer: not added to the session/.test(r.text) && r.facts.sessionId === devSession ? "answered" : `wrong${r.isError ? " isError" : ""}`, `text=${JSON.stringify(r.text.slice(0, 70))}`];
+    });
+    await row("undo · takes the dev turn's file out", two ? "absent" : "needs OpenCode 2", async () => {
+        const r = await b.call("opencode_undo", { sessionId: devSession, folder: project });
+        return two ? [!r.isError && /^Undid /.test(r.text) ? wrote(devFile) : `wrong: ${r.text.slice(0, 80)}`, r.text.split("\n")[0].slice(0, 120)] : [needsTwo(r), ""];
+    });
+    await row("redo · puts it back", two ? "CREATED" : "needs OpenCode 2", async () => {
+        const r = await b.call("opencode_redo", { sessionId: devSession, folder: project });
+        return two ? [!r.isError && /Nothing is undone now/.test(r.text) ? wrote(devFile) : `wrong: ${r.text.slice(0, 80)}`, r.text.split("\n")[0].slice(0, 120)] : [needsTwo(r), ""];
     });
     let slowJob;
     await row("a run longer than the wait hands back a job", "running", async () => {
